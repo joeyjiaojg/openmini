@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#14110E">
+<meta name="color-scheme" content="dark">
+<meta name="description" content="小盒子 Web 版：装一次，之后只装包。浏览器里运行 H5 小应用。">
+<title>小盒子 · OpenMini Web</title>
+
+<link rel="manifest" href="./manifest.json">
+<link rel="icon" href="./icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="./icon-180.png">
+
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="小盒子">
+<meta name="format-detection" content="telephone=no">
+
+<link rel="stylesheet" href="./style.css">
+</head>
+<body>
+
+<div class="wrap">
+  <header class="top">
+    <div class="brand">
+      <h1>小盒子</h1>
+      <p class="sub">OpenMini · Web 版</p>
+    </div>
+    <div class="top-actions">
+      <button id="installBtn" class="ghost" type="button" hidden>安装到桌面</button>
+    </div>
+  </header>
+
+  <div id="iosHint" class="banner" hidden>
+    <span>想离线用？点底部「分享」→「添加到主屏幕」</span>
+    <button id="iosHintClose" type="button" aria-label="关闭">×</button>
+  </div>
+
+  <nav class="tabs" role="tablist">
+    <button class="tab on" data-tab="market" role="tab" type="button">应用市场</button>
+    <button class="tab" data-tab="installed" role="tab" type="button">已装应用</button>
+  </nav>
+
+  <main>
+    <section id="view-market" class="view on">
+      <div class="mkt-tools">
+        <input id="search" class="search" type="search" placeholder="搜索应用名称 / 描述…" autocomplete="off" spellcheck="false">
+        <button id="refresh" class="icon-btn" type="button" title="刷新应用市场" aria-label="刷新应用市场">↻</button>
+      </div>
+      <div id="cats" class="cats"></div>
+      <p id="marketTip" class="tip" hidden></p>
+      <div id="marketList" class="list"></div>
+    </section>
+
+    <section id="view-installed" class="view">
+      <div class="section-label">我的应用</div>
+      <div id="grid" class="grid"></div>
+      <div id="empty" class="empty" hidden>
+        <div class="em-t">盒子还是空的</div>
+        <div class="em-s">装一个 zip 包，或者去市场里点一个</div>
+      </div>
+      <button id="add" class="add" type="button">＋ 装一个应用</button>
+      <p class="hint">电脑上也可以直接把 zip 拖进这个页面。</p>
+    </section>
+  </main>
+
+  <footer class="foot">
+    <span>v1.0.0 · Web</span>
+    <a href="https://github.com/joeyjiaojg/openmini" target="_blank" rel="noopener">源码</a>
+    <a href="https://github.com/joeyjiaojg/openmini/releases" target="_blank" rel="noopener">Android 版</a>
+  </footer>
+</div>
+
+<!-- 安装抽屉 -->
+<div id="sheet" class="sheet" hidden>
+  <div class="sheet-card" role="dialog" aria-modal="true" aria-label="装一个应用">
+    <div class="sheet-head">
+      <span class="sheet-title">装一个应用</span>
+      <button id="sheetClose" class="icon-btn" type="button" aria-label="关闭">×</button>
+    </div>
+    <div class="sheet-tabs">
+      <button class="sheet-tab on" data-sheet="file" type="button">本地文件</button>
+      <button class="sheet-tab" data-sheet="url" type="button">粘贴链接</button>
+    </div>
+    <div id="pane-file" class="pane on">
+      <p class="pane-tip">选一个 OpenMini 应用包（zip，根目录有 manifest.json）。</p>
+      <button id="filePick" class="primary" type="button">选择 zip 文件</button>
+      <input id="fileInput" type="file" accept=".zip,application/zip,application/x-zip-compressed" hidden>
+    </div>
+    <div id="pane-url" class="pane">
+      <p class="pane-tip">粘贴 zip 直链，GitHub 链接会自动走加速。</p>
+      <input id="urlInput" class="search" type="url" inputmode="url" placeholder="https://…/app-v1.0.0.zip" autocomplete="off" spellcheck="false">
+      <button id="urlGo" class="primary" type="button">下载并安装</button>
+    </div>
+  </div>
+</div>
+
+<!-- 运行应用的舞台 -->
+<div id="stage" class="stage" hidden>
+  <div class="app-bar">
+    <button id="appBack" class="icon-btn" type="button" aria-label="返回">‹</button>
+    <span id="appTitle" class="app-title"></span>
+    <button id="appReload" class="icon-btn" type="button" title="重新加载" aria-label="重新加载">↻</button>
+    <button id="appOpen" class="icon-btn" type="button" title="新标签页打开" aria-label="新标签页打开">↗</button>
+  </div>
+  <div id="frameWrap" class="frame-wrap"></div>
+</div>
+
+<!-- 进度 -->
+<div id="progress" class="progress" hidden>
+  <div class="prog-card">
+    <div class="prog-text" id="progText">正在处理…</div>
+    <div class="prog-track"><div class="prog-bar" id="progBar"></div></div>
+  </div>
+</div>
+
+<!-- 安装帮助 -->
+<div id="help" class="help" hidden>
+  <div class="help-card" role="dialog" aria-modal="true" aria-label="安装到桌面">
+    <div class="sheet-head">
+      <span class="sheet-title">安装到桌面</span>
+      <button id="helpClose" class="icon-btn" type="button" aria-label="关闭">×</button>
+    </div>
+    <div id="helpBody" class="help-body"></div>
+    <p class="pane-tip">装到桌面后是一个独立窗口，断网也能打开已装的应用。</p>
+  </div>
+</div>
+
+<div id="toast" class="toast" role="status" aria-live="polite"></div>
+
+<noscript>
+  <div class="wrap"><p>小盒子 Web 版需要 JavaScript。</p></div>
+</noscript>
+
+<script src="./zip.js"></script>
+<script src="./app.js"></script>
+</body>
+</html>

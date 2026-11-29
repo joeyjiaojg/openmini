@@ -1,0 +1,936 @@
+/*
+ * app.js — OpenMini PWA 启动器
+ *
+ * 和 Android 宿主同一套应用包格式（manifest.json + 入口 + 资源），
+ * 只是把「虚拟域名 + 文件系统」换成了「Service Worker + IndexedDB」。
+ */
+(function () {
+  'use strict';
+
+  var BASE = new URL('./', location.href).href;
+  var DB_NAME = 'openmini-pwa';
+  var DB_VER = 1;
+
+  var MARKET_CATALOG =
+    'https://gh-proxy.org/https://raw.githubusercontent.com/joeyjiaojg/openmini-market/main/catalog.json';
+  var MARKET_CATALOG_DIRECT =
+    'https://raw.githubusercontent.com/joeyjiaojg/openmini-market/main/catalog.json';
+  var MARKET_RELEASE =
+    'https://gh-proxy.org/https://api.github.com/repos/joeyjiaojg/openmini-market/releases/latest';
+  var MARKET_RELEASE_DIRECT =
+    'https://api.github.com/repos/joeyjiaojg/openmini-market/releases/latest';
+  var GH_PROXY = 'https://gh-proxy.org/';
+
+  var MIME = {
+    html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8',
+    js: 'text/javascript; charset=utf-8', mjs: 'text/javascript; charset=utf-8',
+    css: 'text/css; charset=utf-8', json: 'application/json; charset=utf-8',
+    txt: 'text/plain; charset=utf-8', xml: 'application/xml; charset=utf-8',
+    svg: 'image/svg+xml', png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg',
+    gif: 'image/gif', webp: 'image/webp', avif: 'image/avif', ico: 'image/x-icon',
+    bmp: 'image/bmp', mp3: 'audio/mpeg', wav: 'audio/wav', ogg: 'audio/ogg',
+    oga: 'audio/ogg', m4a: 'audio/mp4', aac: 'audio/aac', flac: 'audio/flac',
+    mp4: 'video/mp4', webm: 'video/webm', ogv: 'video/ogg', woff: 'font/woff',
+    woff2: 'font/woff2', ttf: 'font/ttf', otf: 'font/otf', wasm: 'application/wasm',
+    pdf: 'application/pdf', zip: 'application/zip'
+  };
+
+  function mimeOf(path) {
+    var i = String(path).lastIndexOf('.');
+    if (i < 0) return 'application/octet-stream';
+    return MIME[String(path).slice(i + 1).toLowerCase()] || 'application/octet-stream';
+  }
+
+  /* ---------------- 小工具 ---------------- */
+
+  function $(sel) { return document.querySelector(sel); }
+  function el(tag, cls, text) {
+    var n = document.createElement(tag);
+    if (cls) n.className = cls;
+    if (text != null) n.textContent = text;
+    return n;
+  }
+  function fmtSize(n) {
+    n = Number(n) || 0;
+    if (n >= 1048576) return (n / 1048576).toFixed(1) + ' MB';
+    if (n >= 1024) return Math.round(n / 1024) + ' KB';
+    return n + ' B';
+  }
+  function isPortrait() { return window.innerHeight >= window.innerWidth; }
+  function isIOS() {
+    return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+      (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
+  }
+  function isStandalone() {
+    return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+      navigator.standalone === true;
+  }
+
+  /* ---------------- IndexedDB ---------------- */
+
+  var DB = new Promise(function (resolve, reject) {
+    var req = indexedDB.open(DB_NAME, DB_VER);
+    req.onupgradeneeded = function () {
+      var d = req.result;
+      if (!d.objectStoreNames.contains('apps')) d.createObjectStore('apps', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('files')) d.createObjectStore('files', { keyPath: 'k' });
+      if (!d.objectStoreNames.contains('storage')) d.createObjectStore('storage', { keyPath: 'id' });
+      if (!d.objectStoreNames.contains('kv')) d.createObjectStore('kv', { keyPath: 'k' });
+    };
+    req.onsuccess = function () { resolve(req.result); };
+    req.onerror = function () { reject(req.error); };
+  });
+
+  function dbGet(store, key) {
+    return DB.then(function (d) {
+      return new Promise(function (resolve, reject) {
+        var r = d.transaction(store, 'readonly').objectStore(store).get(key);
+        r.onsuccess = function () { resolve(r.result); };
+        r.onerror = function () { reject(r.error); };
+      });
+    });
+  }
+
+  function dbAll(store) {
+    return DB.then(function (d) {
+      return new Promise(function (resolve, reject) {
+        var r = d.transaction(store, 'readonly').objectStore(store).getAll();
+        r.onsuccess = function () { resolve(r.result || []); };
+        r.onerror = function () { reject(r.error); };
+      });
+    });
+  }
+
+  function dbPut(store, val) {
+    return DB.then(function (d) {
+      return new Promise(function (resolve, reject) {
+        var t = d.transaction(store, 'readwrite');
+        t.objectStore(store).put(val);
+        t.oncomplete = function () { resolve(val); };
+        t.onerror = function () { reject(t.error); };
+      });
+    });
+  }
+
+  function dbDel(store, key) {
+    return DB.then(function (d) {
+      return new Promise(function (resolve, reject) {
+        var t = d.transaction(store, 'readwrite');
+        t.objectStore(store).delete(key);
+        t.oncomplete = resolve;
+        t.onerror = function () { reject(t.error); };
+      });
+    });
+  }
+
+  function dbDeleteFiles(appId) {
+    return DB.then(function (d) {
+      return new Promise(function (resolve, reject) {
+        var t = d.transaction('files', 'readwrite');
+        var store = t.objectStore('files');
+        var range = IDBKeyRange.bound(appId + '\n', appId + '\n\uffff');
+        var cur = store.openCursor(range);
+        cur.onsuccess = function () {
+          var c = cur.result;
+          if (c) { c.delete(); c.continue(); }
+        };
+        t.oncomplete = resolve;
+        t.onerror = function () { reject(t.error); };
+      });
+    });
+  }
+
+  /* ---------------- 存档：每个应用一份 ---------------- */
+
+  var mem = {};
+  var saveTimers = {};
+
+  function loadStorage() {
+    return dbAll('storage').then(function (rows) {
+      rows.forEach(function (r) { mem[r.id] = r.data || {}; });
+    });
+  }
+
+  function saveSoon(id) {
+    if (saveTimers[id]) return;
+    saveTimers[id] = setTimeout(function () {
+      saveTimers[id] = null;
+      dbPut('storage', { id: id, data: mem[id] || {} }).catch(function () {});
+    }, 350);
+  }
+
+  // 注入到应用页面的 shim.js 会同步调用这两个方法
+  window.__om = {
+    version: '1.0.0',
+    store: function (id) {
+      if (!mem[id]) mem[id] = {};
+      return mem[id];
+    },
+    save: function (id) { saveSoon(id); }
+  };
+
+  /* ---------------- 状态 ---------------- */
+
+  var state = {
+    apps: [],
+    market: [],
+    marketLoaded: false,
+    marketError: '',
+    query: '',
+    category: '',
+    current: null,
+    pushed: false,
+    busy: false
+  };
+  var iconUrls = {};
+
+  function appById(id) {
+    for (var i = 0; i < state.apps.length; i++) {
+      if (state.apps[i].id === id) return state.apps[i];
+    }
+    return null;
+  }
+
+  function iconNode(app, cls) {
+    var box = el('div', 'icon ' + (cls || ''));
+    if (app.iconBlob) {
+      if (!iconUrls[app.id]) iconUrls[app.id] = URL.createObjectURL(app.iconBlob);
+      var img = el('img');
+      img.src = iconUrls[app.id];
+      img.alt = '';
+      box.appendChild(img);
+    } else {
+      box.classList.add('icon-text');
+      box.textContent = (app.icon || app.name || '?').slice(0, 1);
+      box.setAttribute('data-h', String(hash(app.id) % 6));
+    }
+    return box;
+  }
+
+  function hash(s) {
+    var h = 0;
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) | 0;
+    return Math.abs(h);
+  }
+
+  /* ---------------- 安装 ---------------- */
+
+  function installZipBuffer(buffer, label) {
+    var entries;
+    return OMZip.read(buffer).then(function (list) {
+      entries = list;
+      var map = {};
+      entries.forEach(function (e) { map[e.path] = e.bytes; });
+
+      if (!map['manifest.json']) throw new Error('包里缺少 manifest.json');
+      var man;
+      try {
+        man = JSON.parse(new TextDecoder('utf-8').decode(map['manifest.json']));
+      } catch (e) {
+        throw new Error('manifest.json 不是合法 JSON');
+      }
+
+      var id = String(man.id || '').toLowerCase();
+      if (!/^[a-z0-9][a-z0-9_-]{0,39}$/.test(id)) throw new Error('manifest.id 不合法：' + man.id);
+      if (id === 'host') throw new Error('id "host" 为启动器保留');
+
+      var entry = String(man.entry || 'index.html').replace(/^\/+/, '');
+      if (!map[entry]) throw new Error('入口文件不存在：' + entry);
+
+      var meta = {
+        id: id,
+        name: String(man.name || id),
+        version: String(man.version || ''),
+        versionCode: Number(man.versionCode || 0),
+        entry: entry,
+        orientation: man.orientation === 'landscape' ? 'landscape' : 'portrait',
+        description: String(man.description || ''),
+        icon: String(man.icon || ''),
+        iconBlob: null,
+        bytes: buffer.byteLength,
+        files: entries.length,
+        installedAt: Date.now(),
+        updatedAt: Date.now()
+      };
+
+      var iconPath = String(man.icon || '').replace(/^\/+/, '');
+      if (iconPath && map[iconPath]) {
+        meta.iconBlob = new Blob([map[iconPath]], { type: mimeOf(iconPath) });
+      }
+
+      return dbDeleteFiles(id).then(function () {
+        return entries.reduce(function (p, e) {
+          return p.then(function () {
+            return dbPut('files', {
+              k: id + '\n' + e.path,
+              id: id,
+              path: e.path,
+              type: mimeOf(e.path),
+              blob: new Blob([e.bytes], { type: mimeOf(e.path) })
+            });
+          });
+        }, Promise.resolve());
+      }).then(function () {
+        return dbPut('apps', meta);
+      }).then(function () {
+        if (iconUrls[id]) { URL.revokeObjectURL(iconUrls[id]); delete iconUrls[id]; }
+        return meta;
+      });
+    });
+  }
+
+  function readFileAsArrayBuffer(file) {
+    return new Promise(function (resolve, reject) {
+      var fr = new FileReader();
+      fr.onload = function () { resolve(fr.result); };
+      fr.onerror = function () { reject(fr.error); };
+      fr.readAsArrayBuffer(file);
+    });
+  }
+
+  function normalizeUrl(url) {
+    var u = String(url || '').trim();
+    if (!/^https?:\/\//i.test(u)) throw new Error('地址要以 http:// 或 https:// 开头');
+    if (/^https:\/\/github\.com\//i.test(u)) return GH_PROXY + u;
+    return u;
+  }
+
+  function fetchZip(url, onProgress) {
+    return fetch(url, { mode: 'cors', cache: 'no-store' }).then(function (res) {
+      if (!res.ok) throw new Error('下载失败 HTTP ' + res.status);
+      var total = Number(res.headers.get('content-length')) || 0;
+      if (!res.body || !res.body.getReader) return res.arrayBuffer();
+      var reader = res.body.getReader();
+      var chunks = [];
+      var got = 0;
+      return (function pump() {
+        return reader.read().then(function (r) {
+          if (r.done) {
+            var out = new Uint8Array(got);
+            var off = 0;
+            chunks.forEach(function (c) { out.set(c, off); off += c.length; });
+            return out.buffer;
+          }
+          chunks.push(r.value);
+          got += r.value.length;
+          if (total && onProgress) onProgress(Math.min(1, got / total));
+          return pump();
+        });
+      })();
+    });
+  }
+
+  function installFromFile(file) {
+    if (!file) return Promise.resolve();
+    if (state.busy) return Promise.resolve();
+    state.busy = true;
+    showProgress('正在读取 ' + file.name + '…', 0.05);
+    return readFileAsArrayBuffer(file)
+      .then(function (buf) {
+        setProgress('正在解压…', 0.45);
+        return installZipBuffer(buf, file.name);
+      })
+      .then(function (meta) {
+        setProgress('正在写入…', 0.9);
+        return refreshApps().then(function () { return meta; });
+      })
+      .then(function (meta) {
+        finishProgress();
+        toast('已安装 ' + meta.name + ' v' + meta.version);
+        closeSheet();
+      })
+      .catch(function (e) {
+        finishProgress();
+        toast('安装失败：' + (e && e.message ? e.message : e));
+      })
+      .then(function () { state.busy = false; });
+  }
+
+  function installFromUrl(url) {
+    if (state.busy) return Promise.resolve();
+    var target;
+    try { target = normalizeUrl(url); } catch (e) { toast(e.message); return Promise.resolve(); }
+    state.busy = true;
+    showProgress('正在下载…', 0.02);
+    return fetchZip(target, function (r) { setProgress('正在下载… ' + Math.round(r * 100) + '%', r * 0.8); })
+      .then(function (buf) {
+        setProgress('正在解压…', 0.85);
+        return installZipBuffer(buf, target);
+      })
+      .then(function (meta) {
+        return refreshApps().then(function () { return meta; });
+      })
+      .then(function (meta) {
+        finishProgress();
+        toast('已安装 ' + meta.name + ' v' + meta.version);
+        closeSheet();
+      })
+      .catch(function (e) {
+        finishProgress();
+        toast('安装失败：' + (e && e.message ? e.message : e));
+      })
+      .then(function () { state.busy = false; });
+  }
+
+  /* ---------------- 应用列表 ---------------- */
+
+  function refreshApps() {
+    return dbAll('apps').then(function (rows) {
+      state.apps = rows || [];
+      renderApps();
+      if (state.marketLoaded) renderMarket(); // 让市场里的「安装 / 升级 / 已装」跟着变
+    });
+  }
+
+  function renderApps() {
+    var grid = $('#grid');
+    grid.textContent = '';
+    var empty = $('#empty');
+    if (!state.apps.length) {
+      empty.hidden = false;
+      return;
+    }
+    empty.hidden = true;
+
+    state.apps.slice().sort(function (a, b) {
+      return String(a.name).localeCompare(String(b.name), 'zh-CN');
+    }).forEach(function (app) {
+      var card = el('div', 'card');
+      card.tabIndex = 0;
+      card.setAttribute('role', 'button');
+      card.setAttribute('aria-label', '打开 ' + app.name);
+      card.appendChild(iconNode(app));
+      card.appendChild(el('span', 'card-name', app.name));
+
+      var del = el('button', 'card-del', '×');
+      del.type = 'button';
+      del.title = '删除 ' + app.name;
+      del.setAttribute('aria-label', '删除 ' + app.name);
+      del.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        confirmDelete(app);
+      });
+      card.appendChild(del);
+
+      function open() { openApp(app); }
+      card.addEventListener('click', open);
+      card.addEventListener('keydown', function (ev) {
+        if (ev.key === 'Enter' || ev.key === ' ') { ev.preventDefault(); open(); }
+      });
+
+      grid.appendChild(card);
+    });
+  }
+
+  function confirmDelete(app) {
+    if (!window.confirm('删除「' + app.name + '」？\n存档也会一起清掉。')) return;
+    dbDeleteFiles(app.id)
+      .then(function () { return dbDel('apps', app.id); })
+      .then(function () { return dbDel('storage', app.id); })
+      .then(function () {
+        delete mem[app.id];
+        if (iconUrls[app.id]) { URL.revokeObjectURL(iconUrls[app.id]); delete iconUrls[app.id]; }
+        return refreshApps();
+      })
+      .then(function () { toast('已删除 ' + app.name); })
+      .catch(function (e) { toast('删除失败：' + e.message); });
+  }
+
+  /* ---------------- 打开应用 ---------------- */
+
+  function openApp(app) {
+    if (!app) return;
+    state.current = app;
+    $('#stage').hidden = false;
+    document.body.classList.add('app-open');
+    $('#appTitle').textContent = app.name;
+
+    var wrap = $('#frameWrap');
+    wrap.textContent = '';
+
+    var frame = document.createElement('iframe');
+    frame.className = 'app-frame';
+    frame.setAttribute('sandbox',
+      'allow-scripts allow-same-origin allow-forms allow-modals allow-popups allow-downloads allow-pointer-lock');
+    frame.setAttribute('allow', 'autoplay; fullscreen; clipboard-read; clipboard-write; gamepad');
+    frame.setAttribute('allowfullscreen', '');
+    frame.src = BASE + 'a/' + app.id + '/' +
+      String(app.entry).split('/').map(encodeURIComponent).join('/');
+    wrap.appendChild(frame);
+    applyOrientation();
+
+    $('#stage').classList.add('loading');
+    frame.addEventListener('load', function () {
+      $('#stage').classList.remove('loading');
+    });
+
+    if (!state.pushed) {
+      state.pushed = true;
+      history.pushState({ omApp: app.id }, '');
+    }
+  }
+
+  function closeApp(fromPop) {
+    state.current = null;
+    $('#stage').hidden = true;
+    document.body.classList.remove('app-open');
+    $('#frameWrap').textContent = '';
+    if (!fromPop && state.pushed) {
+      state.pushed = false;
+      history.back();
+    }
+  }
+
+  function applyOrientation() {
+    var app = state.current;
+    var wrap = $('#frameWrap');
+    if (!app || !wrap) return;
+    var frame = wrap.querySelector('iframe');
+    var rot = app.orientation === 'landscape' && isPortrait();
+    wrap.classList.toggle('rot', rot);
+    if (!frame) return;
+    if (rot) {
+      frame.style.width = wrap.clientHeight + 'px';
+      frame.style.height = wrap.clientWidth + 'px';
+    } else {
+      frame.style.width = '';
+      frame.style.height = '';
+    }
+  }
+
+  window.addEventListener('resize', applyOrientation);
+  window.addEventListener('orientationchange', function () { setTimeout(applyOrientation, 120); });
+
+  window.addEventListener('popstate', function () {
+    if (state.current) {
+      state.pushed = false;
+      closeApp(true);
+    }
+  });
+
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && state.current) closeApp();
+  });
+
+  /* ---------------- 应用市场 ---------------- */
+
+  function fetchJSON(urls) {
+    var i = 0;
+    function next() {
+      if (i >= urls.length) return Promise.reject(new Error('网络不可用'));
+      var u = urls[i++];
+      return fetch(u, { mode: 'cors', cache: 'no-store' }).then(function (res) {
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return res.json();
+      }).catch(function () { return next(); });
+    }
+    return next();
+  }
+
+  function loadMarket(force) {
+    state.marketLoaded = false;
+    state.marketError = '';
+    renderMarket();
+    $('#refresh').classList.add('spin');
+
+    var catalogP = fetchJSON([MARKET_CATALOG, MARKET_CATALOG_DIRECT]).catch(function () { return null; });
+    var releaseP = fetchJSON([MARKET_RELEASE, MARKET_RELEASE_DIRECT]);
+
+    return Promise.all([catalogP, releaseP]).then(function (out) {
+      var catalog = out[0] || { apps: [] };
+      var release = out[1] || { assets: [] };
+      var meta = {};
+      (catalog.apps || []).forEach(function (a) { meta[a.id] = a; });
+
+      var byId = {};
+      (release.assets || []).forEach(function (a) {
+        if (!/\.zip$/i.test(a.name || '')) return;
+        var stem = a.name.replace(/\.zip$/i, '');
+        var m = stem.match(/^(.*)-v([0-9][0-9A-Za-z.\-]*)$/);
+        var id = (m ? m[1] : stem).toLowerCase();
+        var info = meta[id] || {};
+        var item = {
+          id: id,
+          name: info.name || id,
+          desc: info.desc || '',
+          category: info.category || '其它',
+          icon: info.icon || '',
+          version: info.version || (m ? m[2] : ''),
+          versionCode: Number(info.versionCode || 0),
+          size: a.size || 0,
+          url: GH_PROXY + a.browser_download_url
+        };
+        var prev = byId[id];
+        if (!prev || item.versionCode > prev.versionCode) byId[id] = item;
+      });
+
+      state.market = Object.keys(byId).map(function (k) { return byId[k]; });
+      state.market.sort(function (a, b) {
+        if (a.category !== b.category) return String(a.category).localeCompare(String(b.category), 'zh-CN');
+        return String(a.name).localeCompare(String(b.name), 'zh-CN');
+      });
+      state.marketLoaded = true;
+      renderMarket();
+    }).catch(function (e) {
+      state.marketError = e && e.message ? e.message : '网络错误';
+      state.marketLoaded = true;
+      renderMarket();
+    }).then(function () {
+      $('#refresh').classList.remove('spin');
+    });
+  }
+
+  function marketCategories() {
+    var seen = {};
+    var out = [];
+    state.market.forEach(function (a) {
+      if (!seen[a.category]) { seen[a.category] = 1; out.push(a.category); }
+    });
+    return out;
+  }
+
+  function renderCats() {
+    var box = $('#cats');
+    box.textContent = '';
+    var cats = marketCategories();
+    if (cats.length < 2) return;
+    [''].concat(cats).forEach(function (c) {
+      var b = el('button', 'chip' + (state.category === c ? ' on' : ''), c || '全部');
+      b.type = 'button';
+      b.addEventListener('click', function () {
+        state.category = c;
+        renderMarket();
+      });
+      box.appendChild(b);
+    });
+  }
+
+  function versionOf(app) { return Number(app.versionCode) || 0; }
+
+  function renderMarket() {
+    renderCats();
+    var list = $('#marketList');
+    list.textContent = '';
+    var tip = $('#marketTip');
+
+    if (!state.marketLoaded) {
+      tip.hidden = false;
+      tip.textContent = '正在获取最新应用…';
+      return;
+    }
+    if (state.marketError) {
+      tip.hidden = false;
+      tip.textContent = '市场暂时不可用：' + state.marketError + '（点右上角 ↻ 重试，也可以直接装本地 zip）';
+      return;
+    }
+
+    var q = state.query.trim().toLowerCase();
+    var items = state.market.filter(function (a) {
+      if (state.category && a.category !== state.category) return false;
+      if (!q) return true;
+      return (a.name + ' ' + a.desc + ' ' + a.id).toLowerCase().indexOf(q) >= 0;
+    });
+
+    if (!items.length) {
+      tip.hidden = false;
+      tip.textContent = '没有匹配的应用';
+      return;
+    }
+    tip.hidden = true;
+
+    items.forEach(function (item) {
+      var row = el('div', 'row');
+      row.appendChild(iconNode(item, 'row-icon'));
+
+      var mid = el('div', 'row-mid');
+      mid.appendChild(el('div', 'row-name', item.name));
+      if (item.desc) mid.appendChild(el('div', 'row-desc', item.desc));
+      var tags = el('div', 'row-tags');
+      tags.appendChild(el('span', 'tag', item.category));
+      if (item.version) tags.appendChild(el('span', 'tag', 'v' + item.version));
+      if (item.size) tags.appendChild(el('span', 'tag', fmtSize(item.size)));
+      mid.appendChild(tags);
+      row.appendChild(mid);
+
+      var installed = appById(item.id);
+      var btn = el('button', 'row-btn');
+      btn.type = 'button';
+      if (!installed) {
+        btn.textContent = '安装';
+      } else if (versionOf(item) > versionOf(installed)) {
+        btn.textContent = '升级';
+        btn.classList.add('up');
+      } else {
+        btn.textContent = '已装';
+        btn.classList.add('done');
+        btn.disabled = true;
+      }
+      btn.addEventListener('click', function () {
+        if (btn.disabled) return;
+        installFromUrl(item.url);
+      });
+      row.appendChild(btn);
+      list.appendChild(row);
+    });
+  }
+
+  /* ---------------- 界面：Tab / 抽屉 / 进度 / 提示 ---------------- */
+
+  function setTab(name) {
+    state.tab = name;
+    document.querySelectorAll('.tab').forEach(function (t) {
+      t.classList.toggle('on', t.getAttribute('data-tab') === name);
+    });
+    $('#view-market').classList.toggle('on', name === 'market');
+    $('#view-installed').classList.toggle('on', name === 'installed');
+  }
+
+  function openSheet() { $('#sheet').hidden = false; document.body.classList.add('sheet-open'); }
+  function closeSheet() { $('#sheet').hidden = true; document.body.classList.remove('sheet-open'); }
+
+  function setSheetTab(name) {
+    document.querySelectorAll('.sheet-tab').forEach(function (t) {
+      t.classList.toggle('on', t.getAttribute('data-sheet') === name);
+    });
+    $('#pane-file').classList.toggle('on', name === 'file');
+    $('#pane-url').classList.toggle('on', name === 'url');
+  }
+
+  var toastTimer = null;
+  function toast(msg) {
+    var t = $('#toast');
+    t.textContent = msg;
+    t.classList.add('on');
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { t.classList.remove('on'); }, 2600);
+  }
+
+  function showProgress(title, ratio) {
+    $('#progress').hidden = false;
+    setProgress(title, ratio);
+  }
+  function setProgress(title, ratio) {
+    $('#progText').textContent = title;
+    $('#progBar').style.width = Math.round((ratio || 0) * 100) + '%';
+  }
+  function finishProgress() {
+    $('#progBar').style.width = '100%';
+    setTimeout(function () { $('#progress').hidden = true; }, 260);
+  }
+
+  /* ---------------- PWA 安装 ---------------- */
+
+  var deferredPrompt = null;
+
+  window.addEventListener('beforeinstallprompt', function (e) {
+    e.preventDefault();
+    deferredPrompt = e;
+    $('#installBtn').hidden = false;
+  });
+
+  window.addEventListener('appinstalled', function () {
+    $('#installBtn').hidden = true;
+    deferredPrompt = null;
+    toast('已安装到桌面');
+  });
+
+  function showInstallHelp() {
+    var ua = navigator.userAgent;
+    var lines;
+    if (isIOS()) {
+      lines = [
+        'iPhone / iPad（Safari）',
+        '1. 点底部「分享」按钮',
+        '2. 往下找「添加到主屏幕」',
+        '3. 点「添加」'
+      ];
+    } else if (/Macintosh/.test(ua)) {
+      lines = [
+        'macOS',
+        'Safari：菜单「文件 → 添加到程序坞」',
+        'Chrome / Edge：地址栏右侧的「安装」图标'
+      ];
+    } else if (/Android/.test(ua)) {
+      lines = [
+        'Android',
+        'Chrome：右上角菜单 →「安装应用」/「添加到主屏幕」',
+        'Edge：菜单 →「添加到手机」'
+      ];
+    } else {
+      lines = [
+        'Windows / Linux',
+        'Chrome / Edge：地址栏右侧的「安装」图标',
+        '或菜单 →「安装 小盒子」'
+      ];
+    }
+    var box = $('#helpBody');
+    box.textContent = '';
+    lines.forEach(function (l, i) {
+      box.appendChild(el('div', i === 0 ? 'help-title' : 'help-line', l));
+    });
+    $('#help').hidden = false;
+  }
+
+  /* ---------------- 启动 ---------------- */
+
+  function bind() {
+    document.querySelectorAll('.tab').forEach(function (t) {
+      t.addEventListener('click', function () { setTab(t.getAttribute('data-tab')); });
+    });
+
+    $('#add').addEventListener('click', openSheet);
+    $('#sheetClose').addEventListener('click', closeSheet);
+    $('#sheet').addEventListener('click', function (ev) {
+      if (ev.target === $('#sheet')) closeSheet();
+    });
+    document.querySelectorAll('.sheet-tab').forEach(function (t) {
+      t.addEventListener('click', function () { setSheetTab(t.getAttribute('data-sheet')); });
+    });
+
+    $('#filePick').addEventListener('click', function () { $('#fileInput').click(); });
+    $('#fileInput').addEventListener('change', function (ev) {
+      var f = ev.target.files && ev.target.files[0];
+      ev.target.value = '';
+      installFromFile(f);
+    });
+
+    $('#urlGo').addEventListener('click', function () {
+      var v = $('#urlInput').value.trim();
+      if (!v) { toast('先粘贴一个 zip 链接'); return; }
+      installFromUrl(v);
+    });
+    $('#urlInput').addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') $('#urlGo').click();
+    });
+
+    $('#search').addEventListener('input', function (ev) {
+      state.query = ev.target.value;
+      renderMarket();
+    });
+    $('#refresh').addEventListener('click', function () { loadMarket(true); });
+
+    // 断网启动时市场会失败；恢复联网后自动重试一次
+    window.addEventListener('online', function () {
+      if (state.marketError) loadMarket(true);
+    });
+
+    $('#appBack').addEventListener('click', function () { closeApp(); });
+    $('#appReload').addEventListener('click', function () {
+      var f = $('#frameWrap').querySelector('iframe');
+      if (f) f.src = f.src;
+    });
+    $('#appOpen').addEventListener('click', function () {
+      if (!state.current) return;
+      var u = BASE + 'a/' + state.current.id + '/' + state.current.entry;
+      window.open(u, '_blank', 'noopener');
+    });
+
+    $('#installBtn').addEventListener('click', function () {
+      if (deferredPrompt) {
+        deferredPrompt.prompt();
+        deferredPrompt.userChoice.then(function () { deferredPrompt = null; });
+      } else {
+        showInstallHelp();
+      }
+    });
+    $('#helpClose').addEventListener('click', function () { $('#help').hidden = true; });
+    $('#help').addEventListener('click', function (ev) {
+      if (ev.target === $('#help')) $('#help').hidden = true;
+    });
+
+    // 桌面拖拽安装
+    ['dragenter', 'dragover'].forEach(function (t) {
+      document.addEventListener(t, function (ev) {
+        if (ev.dataTransfer && Array.prototype.indexOf.call(ev.dataTransfer.types || [], 'Files') >= 0) {
+          ev.preventDefault();
+          document.body.classList.add('dragging');
+        }
+      });
+    });
+    document.addEventListener('dragleave', function (ev) {
+      if (!ev.relatedTarget) document.body.classList.remove('dragging');
+    });
+    document.addEventListener('drop', function (ev) {
+      if (!ev.dataTransfer || !ev.dataTransfer.files || !ev.dataTransfer.files.length) return;
+      ev.preventDefault();
+      document.body.classList.remove('dragging');
+      installFromFile(ev.dataTransfer.files[0]);
+    });
+
+    // iOS 添加到主屏幕提示
+    if (isIOS() && !isStandalone()) {
+      var banner = $('#iosHint');
+      banner.hidden = false;
+      $('#iosHintClose').addEventListener('click', function () { banner.hidden = true; });
+    }
+    if (isStandalone()) $('#installBtn').hidden = true;
+  }
+
+  function registerSW() {
+    if (!('serviceWorker' in navigator)) {
+      toast('当前环境不支持 Service Worker，离线功能不可用');
+      return;
+    }
+    navigator.serviceWorker.register(BASE + 'sw.js', { scope: BASE }).then(function (reg) {
+      reg.addEventListener('updatefound', function () {
+        var nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener('statechange', function () {
+          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+            toast('新版本已就绪，刷新后生效');
+          }
+        });
+      });
+    }).catch(function (e) {
+      toast('Service Worker 注册失败：' + e.message);
+    });
+  }
+
+  function boot() {
+    bind();
+    setTab('market');
+    registerSW();
+
+    loadStorage()
+      .then(function () { return refreshApps(); })
+      .then(function () {
+        var q = new URLSearchParams(location.search);
+        var installUrl = q.get('install');
+        var openId = q.get('app');
+        var tab = q.get('tab');
+        if (tab === 'installed' || tab === 'market') setTab(tab);
+        if (installUrl) {
+          setTab('installed');
+          installFromUrl(installUrl);
+        } else if (openId) {
+          var a = appById(openId);
+          if (a) openApp(a);
+        }
+        loadMarket(false);
+      })
+      .catch(function (e) {
+        toast('初始化失败：' + e.message);
+      });
+  }
+
+  // 调试 / 自动化测试入口
+  window.OM = {
+    installBuffer: function (buffer, label) {
+      return installZipBuffer(buffer, label || 'buffer').then(function (meta) {
+        return refreshApps().then(function () { return meta; });
+      });
+    },
+    apps: function () { return state.apps.slice(); },
+    market: function () { return state.market.slice(); },
+    open: function (id) { var a = appById(id); if (a) openApp(a); return !!a; },
+    close: function () { closeApp(); },
+    store: function (id) { return mem[id] || null; },
+    reloadMarket: function () { return loadMarket(true); }
+  };
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', boot);
+  } else {
+    boot();
+  }
+})();

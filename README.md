@@ -61,6 +61,18 @@ OpenMini 把**运行时**和**内容**拆开：
 
 长按应用卡片可删除（存档一起清掉，因为存在该 origin 下）。
 
+## Web 版（浏览器 / iPhone / Mac / Windows）
+
+同一套 zip 包，不用装 APK 也能跑：**<https://joeyjiaojg.github.io/openmini/>**
+
+- 纯静态、零后端、零费用，托管在 GitHub Pages（[`openmini-pwa/`](openmini-pwa/)）
+- iPhone / iPad、macOS、Android、Windows 浏览器都能用；可以「添加到主屏幕 / 程序坞」当独立 App
+- 应用市场直接读同一个 `openmini-market`，点一下就能装；也支持选本地 zip、粘链接、电脑拖拽
+- 浏览器造不出 `<id>.apps.local`，于是用 **Service Worker + IndexedDB** 顶替虚拟文件系统，再用注入的 `shim.js` 把 `localStorage` 按应用 id 分命名空间 —— 存档照样隔离、升级照样不丢
+- 装过一次之后完全离线可用
+
+细节、兼容性和已知限制见 [openmini-pwa/README.md](openmini-pwa/README.md)。
+
 ## 私有市场（授权应用）
 
 v1.6.0 起，启动器多了一个「私有市场」Tab。公开市场只放不含第三方接口的应用；需要加载外部音源/接口的应用走私有市场：
