@@ -1,17 +1,25 @@
 {
-  "name": "小盒子 OpenMini",
-  "short_name": "小盒子",
-  "description": "装一次，之后只装包。浏览器里运行 H5 小应用，存档按应用隔离，离线可用。",
-  "lang": "zh-CN",
+  "name": "OpenMini",
+  "short_name": "OpenMini",
+  "description": "Install once, then just add packages. Run H5 mini apps in your browser, with per-app data isolation and offline support.",
+  "lang": "en",
   "dir": "ltr",
   "start_url": "./",
   "scope": "./",
   "display": "standalone",
-  "display_override": ["window-controls-overlay", "standalone", "minimal-ui"],
+  "display_override": [
+    "window-controls-overlay",
+    "standalone",
+    "minimal-ui"
+  ],
   "orientation": "any",
   "background_color": "#14110E",
   "theme_color": "#14110E",
-  "categories": ["utilities", "entertainment", "games"],
+  "categories": [
+    "utilities",
+    "entertainment",
+    "games"
+  ],
   "icons": [
     {
       "src": "./icon-192.png",
@@ -34,16 +42,26 @@
   ],
   "shortcuts": [
     {
-      "name": "应用市场",
-      "short_name": "市场",
+      "name": "App Market",
+      "short_name": "Market",
       "url": "./?tab=market",
-      "icons": [{ "src": "./icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "./icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     },
     {
-      "name": "已装应用",
-      "short_name": "我的",
+      "name": "Installed Apps",
+      "short_name": "My Apps",
       "url": "./?tab=installed",
-      "icons": [{ "src": "./icon-192.png", "sizes": "192x192" }]
+      "icons": [
+        {
+          "src": "./icon-192.png",
+          "sizes": "192x192"
+        }
+      ]
     }
   ]
 }

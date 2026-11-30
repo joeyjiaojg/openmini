@@ -107,6 +107,7 @@ public class MainActivity extends Activity {
             + "img-src 'self' https: data:; connect-src 'self'; frame-src 'none'; "
             + "object-src 'none'; base-uri 'none'; form-action 'none'";
 
+    private String langOverride = null; // 可选：启动参数 omlang=zh|en 强制界面语言
     private WebView webView;          // 启动器（host.apps.local），常驻不重载
     private FrameLayout root;
     private TextView homeFab;         // 应用内的「主页」悬浮钮（最小化，不退出应用）
@@ -132,6 +133,7 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
+        I18n.init(getResources().getConfiguration().locale);
         store = new AppStore(this);
         store.seedBuiltins();
         vault = new Vault(this, store);
@@ -182,7 +184,15 @@ public class MainActivity extends Activity {
         setContentView(root);
 
         // 启动器页面只在这里加载一次，之后 goHome 只是切回它的可见性
-        webView.loadUrl(url(HOST, "/index.html"));
+        // 界面语言：默认跟随系统（zh* 中文，其余英文）。可用启动参数 omlang=zh|en 覆盖，
+        // 便于在中文系统上预览英文版。
+        String launcherUrl = url(HOST, "/index.html");
+        String langArg = getIntent() == null ? null : getIntent().getStringExtra("omlang");
+        if ("en".equalsIgnoreCase(langArg) || "zh".equalsIgnoreCase(langArg)) {
+            langOverride = langArg.toLowerCase(Locale.US);
+            launcherUrl += "?omlang=" + langOverride;
+        }
+        webView.loadUrl(launcherUrl);
 
         // 转屏会重建 Activity（manifest 未声明 configChanges）：
         // 把所有开着的应用 WebView 重建出来，正在看的那个直接显示
@@ -489,6 +499,30 @@ public class MainActivity extends Activity {
 
         String rel = path.startsWith("/") ? path.substring(1) : path;
 
+        /* i18n 运行时：保留路径，给启动器和所有应用注入同一份翻译层。
+           默认英文，中文系统显示原文。 */
+        if ("__om_i18n__.js".equals(rel)) {
+            try {
+                ByteArrayOutputStream ib = new ByteArrayOutputStream();
+                if (langOverride != null) {
+                    ib.write(("window.__omLang=" + JSONObject.quote(langOverride) + ";\n").getBytes("UTF-8"));
+                }
+                InputStream src = getAssets().open("host/om-i18n.js");
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = src.read(buf)) > 0) ib.write(buf, 0, n);
+                src.close();
+                InputStream iin = new ByteArrayInputStream(ib.toByteArray());
+                WebResourceResponse iv = new WebResourceResponse("text/javascript", "UTF-8", iin);
+                HashMap<String, String> ih = new HashMap<String, String>();
+                ih.put("Cache-Control", "no-store");
+                iv.setResponseHeaders(ih);
+                return iv;
+            } catch (Exception e) {
+                return notFound();
+            }
+        }
+
         /* 私有市场赋能配置：只下发给清单里配置过、且宿主已解锁的那个应用自己。
            没解锁 / 没配过 → 403 内容，应用自然降级为纯本地模式。 */
         if (PART_VAULT.equals(rel)) {
@@ -588,7 +622,8 @@ public class MainActivity extends Activity {
             if (HOST.equals(sub)) {
                 InputStream in = getAssets().open("host/" + rel);
                 String mime = mimeOf(rel);
-                r = new WebResourceResponse(mime, charsetOf(mime), in);
+                r = new WebResourceResponse(mime, charsetOf(mime),
+                        "text/html".equals(mime) ? injectI18n(in) : in);
                 headers.put("Content-Security-Policy", CSP_LAUNCHER);
                 headers.put("Referrer-Policy", "no-referrer");
             } else {
@@ -598,7 +633,9 @@ public class MainActivity extends Activity {
                 String baseCanon = base.getCanonicalPath() + File.separator;
                 if (!f.getCanonicalPath().startsWith(baseCanon) || !f.isFile()) return notFound();
                 String mime = mimeOf(rel);
-                r = new WebResourceResponse(mime, charsetOf(mime), new FileInputStream(f));
+                InputStream in = new FileInputStream(f);
+                r = new WebResourceResponse(mime, charsetOf(mime),
+                        "text/html".equals(mime) ? injectI18n(in) : in);
                 // 包可选声明自己的 CSP（manifest.csp），给装进来的代码再上一道枷锁
                 String csp = store.cspOf(sub);
                 if (csp != null && "text/html".equals(mime)) {
@@ -686,6 +723,39 @@ public class MainActivity extends Activity {
         return new WebResourceResponse("text/plain", "UTF-8", 404, "Not Found",
                 new HashMap<String, String>(),
                 new ByteArrayInputStream("404".getBytes()));
+    }
+
+    /** 把 i18n 脚本注入 HTML 的 </head> 前；非 HTML 或注入失败时原样返回。
+     *  用保留路径，避免和包内资源重名。 */
+    private InputStream injectI18n(InputStream in) {
+        try {
+            ByteArrayOutputStream bo = new ByteArrayOutputStream();
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+            in.close();
+            String html = bo.toString("UTF-8");
+            if (html.indexOf("__om_i18n__.js") >= 0) {
+                return new ByteArrayInputStream(html.getBytes("UTF-8"));
+            }
+            String tag = "<script src=\"/__om_i18n__.js\"></script>";
+            Matcher m = Pattern.compile("</head\\s*>", Pattern.CASE_INSENSITIVE).matcher(html);
+            if (m.find()) {
+                html = html.substring(0, m.start()) + tag + html.substring(m.start());
+            } else {
+                m = Pattern.compile("<html[^>]*>", Pattern.CASE_INSENSITIVE).matcher(html);
+                if (m.find()) {
+                    int at = m.end();
+                    html = html.substring(0, at) + tag + html.substring(at);
+                } else {
+                    html = tag + html;
+                }
+            }
+            return new ByteArrayInputStream(html.getBytes("UTF-8"));
+        } catch (Exception e) {
+            try { in.close(); } catch (Exception ignored) { }
+            return new ByteArrayInputStream(new byte[0]);
+        }
     }
 
     private static String mimeOf(String p) {
@@ -864,7 +934,7 @@ public class MainActivity extends Activity {
         runOnUiThread(new Runnable() {
             public void run() {
                 try {
-                    android.widget.Toast.makeText(MainActivity.this, msg, android.widget.Toast.LENGTH_SHORT).show();
+                    android.widget.Toast.makeText(MainActivity.this, I18n.tr(msg), android.widget.Toast.LENGTH_SHORT).show();
                 } catch (Exception ignored) {
                 }
             }
@@ -1543,10 +1613,10 @@ public class MainActivity extends Activity {
         if (uri == null) return;
         if (!inLauncher()) goHome();
         new AlertDialog.Builder(this)
-                .setTitle("安装应用包")
-                .setMessage("有应用想向小盒子安装一个包：\n\n" + uri + "\n\n只从你信任的来源安装。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("安装", new DialogInterface.OnClickListener() {
+                .setTitle(I18n.tr("安装应用包"))
+                .setMessage(I18n.tr("有应用想向小盒子安装一个包：\n\n" + uri + "\n\n只从你信任的来源安装。"))
+                .setNegativeButton(I18n.tr("取消"), null)
+                .setPositiveButton(I18n.tr("安装"), new DialogInterface.OnClickListener() {
                     public void onClick(DialogInterface d, int w) {
                         installFromUri(uri);
                     }

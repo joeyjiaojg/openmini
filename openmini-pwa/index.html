@@ -7,8 +7,16 @@
 <meta name="color-scheme" content="dark">
 <meta name="description" content="小盒子 Web 版：装一次，之后只装包。浏览器里运行 H5 小应用。">
 <title>小盒子 · OpenMini Web</title>
+<script>
+(function () {
+  var nav = (navigator.language || (navigator.languages && navigator.languages[0]) || '').toLowerCase();
+  var forced = (location.search.match(/[?&]omlang=(zh|en)/i) || [])[1];
+  var zh = forced ? forced.toLowerCase() === 'zh' : /^zh\b|^zh[-_]/.test(nav);
+  document.write('<link rel="manifest" href="./' + (zh ? 'manifest.zh.json' : 'manifest.json') + '">');
+})();
+</script>
+<script src="./om-i18n.js"></script>
 
-<link rel="manifest" href="./manifest.json">
 <link rel="icon" href="./icon-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="./icon-180.png">
 

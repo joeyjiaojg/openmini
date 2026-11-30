@@ -145,7 +145,8 @@ self.addEventListener('message', function (event) {
 /* ---------------- 应用文件 ---------------- */
 
 function injectShim(html, id) {
-  var tag = '<script src="' + BASE + 'shim.js" data-om-id="' + id + '"></' + 'script>';
+  var tag = '<script src="' + BASE + 'shim.js" data-om-id="' + id + '"></' + 'script>'
+    + '<script src="' + BASE + 'om-i18n.js"></' + 'script>';
   var head = html.search(/<head[^>]*>/i);
   if (head >= 0) {
     var end = html.indexOf('>', head) + 1;
