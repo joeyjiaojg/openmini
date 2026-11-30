@@ -884,6 +884,14 @@
         if (!nw) return;
         nw.addEventListener('statechange', function () {
           if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+            // 启动器外壳更新：空闲页自动重载一次，让新缓存立即生效；
+            // 正在打开应用 / 装包时不打断，用时间戳防止极端情况下重复 reload。
+            var last = Number(sessionStorage.getItem('om-shell-reload') || 0);
+            if (!state.current && !state.busy && Date.now() - last > 5000) {
+              sessionStorage.setItem('om-shell-reload', String(Date.now()));
+              location.reload();
+              return;
+            }
             toast('新版本已就绪，刷新后生效');
           }
         });
