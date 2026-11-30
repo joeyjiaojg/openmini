@@ -691,7 +691,14 @@
       // 网络全挂时回退到上次成功抓取的市场列表，至少还能看到并安装应用
       return dbGet('kv', 'market').then(function (rec) {
         if (rec && rec.v && rec.v.length) {
-          state.market = rec.v;
+          // 旧缓存里存的是代理直链，统一改回同源 packages/ 路径
+          state.market = rec.v.map(function (a) {
+            var item = {};
+            Object.keys(a).forEach(function (k) { item[k] = a[k]; });
+            var name = String(a.url || '').split('?')[0].split('/').pop();
+            if (name) item.url = './packages/' + decodeURIComponent(name);
+            return item;
+          });
           state.marketCached = true;
         } else {
           state.marketError = e && e.message ? e.message : '网络错误';
