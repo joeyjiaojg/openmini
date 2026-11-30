@@ -609,3 +609,19 @@ body.dragging::after {
 #aboutZh { display: none; }
 html[lang="zh-CN"] #aboutEn { display: none; }
 html[lang="zh-CN"] #aboutZh { display: block; }
+
+.lang-btn { min-width: 44px; padding-left: 10px; padding-right: 10px; text-align: center; }
+
+/* ---------- 安装前安全扫描 ---------- */
+.scan-card { max-width: 520px; }
+.scan-lead { margin: 4px 0 10px; font-size: 13px; color: var(--gold); line-height: 1.6; }
+.scan-lead b { color: var(--gold-2); }
+.scan-hosts { font-size: 11px; color: var(--dim); line-height: 1.7; margin-bottom: 8px; word-break: break-all; }
+.scan-list { max-height: 34vh; overflow-y: auto; margin: 10px 0; border: 1px solid var(--line); border-radius: 10px; }
+.scan-row { padding: 8px 10px; border-bottom: 1px solid var(--line); }
+.scan-row:last-child { border-bottom: 0; }
+.scan-row-t { font-size: 12px; color: var(--gold-2); }
+.scan-row-f { font-size: 10px; color: var(--dim); margin-top: 2px; word-break: break-all; }
+.scan-btns { display: flex; gap: 10px; margin-top: 12px; }
+.scan-btns .primary { flex: 1; }
+.primary.ghost { background: transparent; }

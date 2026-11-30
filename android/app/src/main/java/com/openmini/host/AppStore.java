@@ -55,6 +55,9 @@ public class AppStore {
         root = new File(c.getFilesDir(), "apps");
         if (!root.exists()) root.mkdirs();
         stageRoot = new File(c.getCacheDir(), "stage");
+        if (!stageRoot.exists()) stageRoot.mkdirs();
+        File[] stale = stageRoot.listFiles();
+        if (stale != null) for (File f : stale) deleteRec(f); // 上次崩溃遗留的暂存包
     }
 
     public boolean validId(String id) {
@@ -96,6 +99,10 @@ public class AppStore {
         public boolean ok;
         public String msg;
         public JSONObject app;
+        /** 扫描发现风险：包暂存在 stage，等用户确认/取消 */
+        public boolean needConfirm;
+        public JSONObject scan;
+        public String token;
 
         public String toJson() {
             JSONObject o = new JSONObject();
@@ -103,9 +110,78 @@ public class AppStore {
                 o.put("ok", ok);
                 o.put("msg", msg == null ? "" : msg);
                 if (app != null) o.put("app", app);
+                if (needConfirm) {
+                    o.put("needConfirm", true);
+                    o.put("token", token == null ? "" : token);
+                    if (scan != null) o.put("scan", scan);
+                }
+                if (scan != null && !needConfirm) o.put("scan", scan);
             } catch (Exception ignored) {
             }
             return o.toString();
+        }
+    }
+
+    /** 等待用户确认的安装：token -> stage 目录 + 元数据 */
+    private final java.util.HashMap<String, JSONObject> pending = new java.util.HashMap<String, JSONObject>();
+
+    private Result askConfirm(File stage, File src, JSONObject m, String sha, String hint, JSONObject scan) {
+        Result r = new Result();
+        r.needConfirm = true;
+        r.scan = scan;
+        r.token = "p" + System.nanoTime() + (int) (Math.random() * 1000);
+        JSONObject p = new JSONObject();
+        try {
+            p.put("stage", stage.getAbsolutePath());
+            p.put("src", src.getAbsolutePath());
+            p.put("manifest", m);
+            p.put("sha", sha);
+            p.put("hint", hint == null ? "" : hint);
+            p.put("at", System.currentTimeMillis());
+        } catch (Exception ignored) { }
+        synchronized (pending) { pending.put(r.token, p); }
+        r.msg = "scan_risk";
+        return r;
+    }
+
+    /** 用户确认后提交暂存的安装 */
+    public Result confirmInstall(String token) {
+        JSONObject p;
+        synchronized (pending) { p = pending.remove(token); }
+        if (p == null) return fail("安装已过期，请重新选择文件");
+        File stage = new File(p.optString("stage", ""));
+        try {
+            JSONObject m = new JSONObject(p.optString("manifest", "{}"));
+            String sha = p.optString("sha", "");
+            String hint = p.optString("hint", "");
+            File src = new File(p.optString("src", ""));
+            if (!new File(src, "manifest.json").isFile()) return fail("暂存文件丢失，请重新安装");
+            JSONObject scan = PkgScanner.scan(src);
+            return commitStage(stage, src, m, sha, hint, scan);
+        } catch (Exception e) {
+            deleteRec(stage);
+            return fail("安装失败: " + e.getClass().getSimpleName());
+        }
+    }
+
+    public void cancelInstall(String token) {
+        JSONObject p;
+        synchronized (pending) { p = pending.remove(token); }
+        if (p != null) deleteRec(new File(p.optString("stage", "")));
+    }
+
+    /** 丢弃超过 10 分钟的暂存包，避免缓存无限增长 */
+    void expirePending() {
+        long now = System.currentTimeMillis();
+        synchronized (pending) {
+            java.util.Iterator<java.util.Map.Entry<String, JSONObject>> it = pending.entrySet().iterator();
+            while (it.hasNext()) {
+                JSONObject p = it.next().getValue();
+                if (now - p.optLong("at") > 10L * 60 * 1000) {
+                    deleteRec(new File(p.optString("stage", "")));
+                    it.remove();
+                }
+            }
         }
     }
 
@@ -170,36 +246,52 @@ public class AppStore {
             m.put("sha256", sha);
             m.put("source", hint == null ? "" : hint);
 
-            File dest = dir(id);
-            boolean upgrade = dest.exists();
-            File old = new File(root, "." + id + ".old");
-            deleteRec(old);
-            if (upgrade && !dest.renameTo(old)) {
-                // 重命名失败就直接删（存档在 localStorage，不在目录里）
-                deleteRec(dest);
-                upgrade = false;
+            // 安装前静态扫描：不执行包内代码，只读文本资源。
+            JSONObject scan = PkgScanner.scan(src);
+            String level = scan.optString("level", "low");
+            boolean trusted = hint != null && (hint.startsWith("builtin") || hint.startsWith("vault"));
+            if (!trusted && ("high".equals(level) || "medium".equals(level))) {
+                return askConfirm(stage, src, m, sha, hint, scan);
             }
-            if (!src.renameTo(dest)) {
-                copyDir(src, dest);
-                deleteRec(src);
-            }
-            deleteRec(old);
-            deleteRec(stage);
-
-            rememberMeta(id, sha, hint, dirSize(dest));
-            cspCache.remove(id);
-
-            Result r = new Result();
-            r.ok = true;
-            r.msg = (upgrade ? "已更新 " : "已安装 ") + name;
-            r.app = m;
-            return r;
+            return commitStage(stage, src, m, sha, hint, scan);
         } catch (Exception e) {
             deleteRec(stage);
             String msg = e.getMessage();
             if (msg == null || msg.length() == 0) msg = e.getClass().getSimpleName();
             return fail("安装失败: " + msg);
         }
+    }
+
+    /** 把已校验（且用户已确认风险）的暂存目录真正装进 apps/ */
+    private Result commitStage(File stage, File src, JSONObject m, String sha, String hint, JSONObject scan)
+            throws Exception {
+        String id = m.optString("id", "");
+        String name = m.optString("name", id);
+        File dest = dir(id);
+        boolean upgrade = dest.exists();
+        File old = new File(root, "." + id + ".old");
+        deleteRec(old);
+        if (upgrade && !dest.renameTo(old)) {
+            deleteRec(dest);
+            upgrade = false;
+        }
+        if (!src.renameTo(dest)) {
+            copyDir(src, dest);
+            deleteRec(src);
+        }
+        deleteRec(old);
+        deleteRec(stage);
+
+        m.put("scan", scan);
+        rememberMeta(id, sha, hint, dirSize(dest), scan);
+        cspCache.remove(id);
+
+        Result r = new Result();
+        r.ok = true;
+        r.msg = (upgrade ? "已更新 " : "已安装 ") + name;
+        r.app = m;
+        r.scan = scan;
+        return r;
     }
 
     /** manifest.csp 缓存：拦截器每个请求都会查，避免反复读盘解析 */
@@ -245,7 +337,7 @@ public class AppStore {
         return p;
     }
 
-    private void rememberMeta(String id, String sha, String source, long bytes) {
+    private void rememberMeta(String id, String sha, String source, long bytes, JSONObject scan) {
         try {
             SharedPreferences sp = ctx.getSharedPreferences("pkgmeta", Context.MODE_PRIVATE);
             JSONObject o = new JSONObject();
@@ -253,6 +345,7 @@ public class AppStore {
             o.put("source", source == null ? "" : source);
             o.put("bytes", bytes);
             o.put("at", System.currentTimeMillis());
+            if (scan != null) o.put("scan", scan);
             sp.edit().putString(id, o.toString()).apply();
         } catch (Exception ignored) {
         }

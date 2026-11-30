@@ -81,8 +81,30 @@
     vaultList: function () { call('vaultList'); },
     vaultInstall: function (id) { call('vaultInstall', id); },
     vaultUsers: function () { return call('vaultUsers'); },
-    vaultMod: function (o) { call('vaultMod', o); }
+    vaultMod: function (o) { call('vaultMod', o); },
+    setLang: function (lang) { return call('setLang', lang); },
+    installConfirm: function (t) { call('installConfirm', t); },
+    installCancel: function (t) { call('installCancel', t); },
+    scanReport: function (id) { return call('scanReport', id); }
   };
+
+  // 按钮显示「点击后会切换到的语言」：当前英文显示「中」，当前中文显示「EN」。
+  function syncLangBtn() {
+    var b = $('langBtn');
+    if (!b) return;
+    var zh = window.OM_LANG === 'zh';
+    b.textContent = zh ? 'EN' : '中';
+    b.title = zh ? 'Switch to English' : '切换到中文';
+    b.setAttribute('aria-label', b.title);
+  }
+
+  // 语言按钮：运行时切换（不重载页面），同时把偏好写进宿主 SharedPreferences。
+  function toggleLang() {
+    var next = window.OM_LANG === 'zh' ? 'en' : 'zh';
+    if (window.omSetLang) window.omSetLang(next);
+    var h = host();
+    if (h) { try { h.setLang(next); } catch (e) { } }
+  }
 
   function host() {
     return inHost() ? api : null;
@@ -613,6 +635,18 @@
           card.appendChild(dot);
         }
 
+        /* 安全报告入口：点击只看不改，长按仍是删除 */
+        var shield = document.createElement('button');
+        shield.className = 'scan-badge';
+        shield.textContent = '🛡';
+        shield.setAttribute('aria-label', '安全报告');
+        shield.setAttribute('title', '安全报告');
+        shield.addEventListener('click', function (e) {
+          e.stopPropagation();
+          showAppReport(a.id);
+        }, false);
+        card.appendChild(shield);
+
         bindCard(card, a);
         g.appendChild(card);
       })(apps[i]);
@@ -710,6 +744,9 @@
   // ---------- 交互绑定 ----------
 
   function bind() {
+    var langBtn = $('langBtn');
+    if (langBtn) langBtn.addEventListener('click', toggleLang, false);
+
     var mainTabs = document.querySelectorAll('.main-tab');
     for (var i = 0; i < mainTabs.length; i++) {
       (function (t) {
@@ -774,6 +811,11 @@
     }, false);
 
     $('mask').addEventListener('click', closeSheet, false);
+    $('scanMask').addEventListener('click', function () {
+      if (scanToken && host()) host().installCancel(scanToken);
+      scanToken = null;
+      closeScan();
+    }, false);
 
     var tabs = document.querySelectorAll('.tab');
     for (var i = 0; i < tabs.length; i++) {
@@ -841,6 +883,109 @@
     if (host()) { try { host().setOverlay(true); } catch (e) { } }
   }
 
+  // ---------- 安全扫描 ----------
+
+  var scanToken = null;
+
+  function closeScan() {
+    $('scanMask').className = 'mask';
+    $('scanSheet').className = 'scan-sheet';
+    if (host()) { try { host().setOverlay(false); } catch (e) { } }
+  }
+
+  function scanLevelText(level) {
+    if (level === 'high') return '高风险';
+    if (level === 'medium') return '需注意';
+    return '低风险';
+  }
+
+  /** 渲染扫描报告（安装确认 / 已装应用回看共用） */
+  function renderScan(report, title, onConfirm, onCancel) {
+    var scan = report.scan || {};
+    var level = scan.level || 'low';
+    var lead = $('scanLead');
+    lead.textContent = '';
+    var b = document.createElement('b');
+    b.textContent = scanLevelText(level);
+    lead.appendChild(b);
+    lead.appendChild(document.createTextNode(
+      ' · 评分 ' + (scan.score || 0) + '/100 · 扫描 ' + (scan.filesScanned || 0) + ' 个文本文件'));
+    var titleEl = $('scanSheet').querySelector('h2');
+    titleEl.textContent = title || '安全扫描结果';
+
+    var hosts = $('scanHosts');
+    hosts.textContent = '';
+    var ha = scan.hosts || [];
+    if (ha.length) {
+      hosts.appendChild(document.createTextNode('外联域名：' + ha.slice(0, 12).join('、') + (ha.length > 12 ? ' 等' : '')));
+    }
+
+    var list = $('scanList');
+    list.textContent = '';
+    var fs = scan.findings || [];
+    if (!fs.length) {
+      var none = document.createElement('div');
+      none.className = 'scan-row';
+      none.textContent = '未发现明显风险项（这不代表绝对安全）。';
+      list.appendChild(none);
+    }
+    for (var i = 0; i < fs.length && i < 40; i++) {
+      var f = fs[i];
+      var row = document.createElement('div');
+      row.className = 'scan-row';
+      var t = document.createElement('div');
+      t.className = 'scan-row-t';
+      var lv = document.createElement('span');
+      lv.className = 'lv ' + level;
+      lv.textContent = level === 'high' ? '高' : (level === 'medium' ? '中' : '低');
+      t.appendChild(lv);
+      t.appendChild(document.createTextNode((window.OM_LANG === 'zh' ? (f.zh || f.en) : (f.en || f.zh)) || f.code));
+      row.appendChild(t);
+      var ff = document.createElement('div');
+      ff.className = 'scan-row-f';
+      ff.textContent = f.file || '';
+      row.appendChild(ff);
+      list.appendChild(row);
+    }
+
+    var okBtn = $('scanOk'), noBtn = $('scanCancel');
+    okBtn.onclick = onConfirm || function () { closeScan(); };
+    noBtn.onclick = onCancel || function () { closeScan(); };
+    okBtn.textContent = onConfirm ? '仍然安装' : '知道了';
+    okBtn.className = onConfirm ? 'go danger' : 'go';
+    noBtn.textContent = onCancel ? '取消安装' : '关闭';
+    noBtn.className = 'go ghost';
+
+    $('scanMask').className = 'mask on';
+    $('scanSheet').className = 'scan-sheet on';
+    if (host()) { try { host().setOverlay(true); } catch (e) { } }
+  }
+
+  function showInstallScan(r) {
+    scanToken = r.token || null;
+    renderScan(r, '安装前安全扫描', function () {
+      closeScan();
+      if (scanToken && host()) host().installConfirm(scanToken);
+      scanToken = null;
+    }, function () {
+      closeScan();
+      if (scanToken && host()) host().installCancel(scanToken);
+      $('msg').textContent = '已取消安装';
+      toast('已取消安装');
+      scanToken = null;
+    });
+  }
+
+  function showAppReport(id) {
+    var h = host();
+    if (!h) return;
+    var raw = h.scanReport(id);
+    var r = {};
+    try { r = JSON.parse(raw || '{}'); } catch (e) { }
+    if (!r.ok) { toast('拿不到这份报告'); return; }
+    renderScan(r, '安全报告 · ' + id, null, null);
+  }
+
   // ---------- 供 Java 回调 ----------
 
   window.BoxUI = {
@@ -854,6 +999,11 @@
         marketApps = [];
       }
       renderMarket();
+    },
+    onScan: function (r) {
+      $('prog').className = 'prog';
+      $('progBar').style.width = '0%';
+      if (r && r.needConfirm) showInstallScan(r);
     },
     onProgress: function (pct) {
       $('prog').className = 'prog on';
@@ -953,8 +1103,13 @@
       $('dlg').className = 'dlg';
     }
     if ($('sheet').className.indexOf('on') >= 0) closeSheet();
+    if ($('scanSheet').className.indexOf('on') >= 0) {
+      scanToken = null;
+      closeScan();
+    }
   };
 
+  syncLangBtn();
   bind();
   load();
   fetchMarket();

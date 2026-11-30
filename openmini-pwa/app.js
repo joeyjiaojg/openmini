@@ -225,6 +225,59 @@
 
   /* ---------------- 安装 ---------------- */
 
+  /** 扫描结果确认：低风险直接放行；中高风险弹报告等用户决定 */
+  function askScan(scan, id) {
+    if (!scan || scan.level === 'low') return Promise.resolve(true);
+    return new Promise(function (resolve) {
+      var sheet = $('#scanSheet');
+      var lead = $('#scanLead');
+      var list = $('#scanList');
+      var hosts = $('#scanHosts');
+      var lv = scan.level === 'high' ? '高风险' : '需注意';
+      lead.textContent = '';
+      var b = document.createElement('b');
+      b.textContent = lv;
+      lead.appendChild(b);
+      lead.appendChild(document.createTextNode(' · 评分 ' + (scan.score || 0) + '/100 · ' + (id || '')));
+      hosts.textContent = (scan.hosts && scan.hosts.length)
+        ? '外联域名：' + scan.hosts.slice(0, 12).join('、') : '';
+      list.textContent = '';
+      var fs = scan.findings || [];
+      if (!fs.length) {
+        var none = document.createElement('div');
+        none.className = 'scan-row';
+        none.textContent = '未发现明显风险项。';
+        list.appendChild(none);
+      }
+      for (var i = 0; i < fs.length && i < 40; i++) {
+        var f = fs[i];
+        var row = document.createElement('div');
+        row.className = 'scan-row';
+        var t = document.createElement('div');
+        t.className = 'scan-row-t';
+        var tag = document.createElement('b');
+        tag.textContent = scan.level === 'high' ? '[高] ' : '[中] ';
+        t.appendChild(tag);
+        t.appendChild(document.createTextNode(window.OM_LANG === 'zh' ? (f.zh || f.en) : (f.en || f.zh)));
+        row.appendChild(t);
+        list.appendChild(row);
+      }
+      function done(ok) {
+        sheet.hidden = true;
+        document.body.classList.remove('sheet-open');
+        $('#scanOk').onclick = null;
+        $('#scanCancel').onclick = null;
+        $('#scanClose').onclick = null;
+        resolve(!!ok);
+      }
+      $('#scanOk').onclick = function () { done(true); };
+      $('#scanCancel').onclick = function () { done(false); };
+      $('#scanClose').onclick = function () { done(false); };
+      sheet.hidden = false;
+      document.body.classList.add('sheet-open');
+    });
+  }
+
   function installZipBuffer(buffer, label) {
     var entries;
     return OMZip.read(buffer).then(function (list) {
@@ -268,18 +321,24 @@
         meta.iconBlob = new Blob([map[iconPath]], { type: mimeOf(iconPath) });
       }
 
-      return dbDeleteFiles(id).then(function () {
-        return entries.reduce(function (p, e) {
-          return p.then(function () {
-            return dbPut('files', {
-              k: id + '\n' + e.path,
-              id: id,
-              path: e.path,
-              type: mimeOf(e.path),
-              blob: new Blob([e.bytes], { type: mimeOf(e.path) })
+      // 安装前静态扫描：只读文本资源，不执行包内代码。
+      var scan = window.OmScan ? window.OmScan.scan(entries) : { level: 'low', findings: [], hosts: [] };
+      meta.scan = scan;
+      return askScan(scan, id).then(function (allowed) {
+        if (!allowed) throw new Error('已取消安装（安全扫描）');
+        return dbDeleteFiles(id).then(function () {
+          return entries.reduce(function (p, e) {
+            return p.then(function () {
+              return dbPut('files', {
+                k: id + '\n' + e.path,
+                id: id,
+                path: e.path,
+                type: mimeOf(e.path),
+                blob: new Blob([e.bytes], { type: mimeOf(e.path) })
+              });
             });
-          });
-        }, Promise.resolve());
+          }, Promise.resolve());
+        });
       }).then(function () {
         return dbPut('apps', meta);
       }).then(function () {
@@ -918,6 +977,32 @@
   /* ---------------- 启动 ---------------- */
 
   function bind() {
+    var langBtn = $('#langBtn');
+    if (langBtn) {
+      var zh = window.OM_LANG === 'zh';
+      langBtn.textContent = zh ? 'EN' : '中';
+      langBtn.title = zh ? 'Switch to English' : '切换到中文';
+      langBtn.setAttribute('aria-label', langBtn.title);
+    }
+    if (langBtn) langBtn.addEventListener('click', function () {
+      var next = window.OM_LANG === 'zh' ? 'en' : 'zh';
+      if (window.omSetLang) window.omSetLang(next);
+      // 已打开的应用 iframe 也切过去（同源可直接调用）
+      try {
+        var frames = document.querySelectorAll('iframe');
+        for (var i = 0; i < frames.length; i++) {
+          if (frames[i].contentWindow && frames[i].contentWindow.omSetLang) {
+            frames[i].contentWindow.omSetLang(next, false);
+          }
+        }
+      } catch (e) { }
+      // 同步 manifest，下次安装到桌面的名称/语言一致
+      try {
+        var m = document.querySelector('link[rel="manifest"]');
+        if (m) m.href = next === 'zh' ? './manifest.zh.json' : './manifest.json';
+      } catch (e) { }
+    }, false);
+
     document.querySelectorAll('.tab').forEach(function (t) {
       t.addEventListener('click', function () { setTab(t.getAttribute('data-tab')); });
     });

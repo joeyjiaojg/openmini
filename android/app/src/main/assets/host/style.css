@@ -22,6 +22,25 @@ body {
   padding: calc(env(safe-area-inset-top, 0px) + 26px) 20px calc(env(safe-area-inset-bottom, 0px) + 24px);
 }
 
+header { position: relative; }
+.lang-btn {
+  position: absolute;
+  top: -2px;
+  right: 0;
+  min-width: 40px;
+  height: 34px;
+  padding: 0 12px;
+  border: 1px solid rgba(201, 161, 90, 0.35);
+  border-radius: 9px;
+  background: rgba(201, 161, 90, 0.08);
+  color: #E8D9B8;
+  font-family: inherit;
+  font-size: 13px;
+  letter-spacing: 1px;
+  cursor: pointer;
+}
+.lang-btn:active { background: rgba(201, 161, 90, 0.2); }
+
 header h1 {
   margin: 0;
   font-size: 24px;
@@ -673,3 +692,42 @@ input[type="url"]:focus {
 #aboutZh { display: none; }
 html[lang="zh-CN"] #aboutEn { display: none; }
 html[lang="zh-CN"] #aboutZh { display: block; }
+
+/* ---------- 安装前安全扫描 ---------- */
+.scan-sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 13;
+  max-height: 82vh; overflow-y: auto;
+  padding: 10px 20px calc(env(safe-area-inset-bottom, 0px) + 20px);
+  background: #1B1712; border-top: 1px solid rgba(201, 161, 90, 0.2);
+  border-radius: 20px 20px 0 0;
+  transform: translateY(102%); transition: transform 0.26s cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+.scan-sheet.on { transform: translateY(0); }
+.scan-sheet h2 { margin: 0 0 8px; font-size: 16px; color: #E8D9B8; }
+.scan-lead { margin: 0 0 10px; font-size: 12px; line-height: 1.6; color: #C9A15A; }
+.scan-lead b { color: #E8D9B8; }
+.scan-hosts { font-size: 11px; color: #8C8070; line-height: 1.7; margin-bottom: 8px; word-break: break-all; }
+.scan-list {
+  max-height: 34vh; overflow-y: auto; margin: 10px 0;
+  border: 1px solid rgba(201, 161, 90, 0.16); border-radius: 10px;
+  background: rgba(0, 0, 0, 0.2);
+}
+.scan-row { padding: 8px 10px; border-bottom: 1px solid rgba(201, 161, 90, 0.1); }
+.scan-row:last-child { border-bottom: 0; }
+.scan-row-t { font-size: 12px; color: #E8D9B8; }
+.scan-row-t .lv { font-size: 10px; padding: 1px 5px; border-radius: 5px; margin-right: 6px; }
+.lv.high { background: rgba(196, 74, 60, 0.25); color: #F0A9A0; }
+.lv.medium { background: rgba(201, 161, 90, 0.22); color: #E8D9B8; }
+.lv.low { background: rgba(120, 150, 110, 0.2); color: #B7CBA8; }
+.scan-row-f { font-size: 10px; color: #7C7160; margin-top: 2px; word-break: break-all; }
+.scan-note { font-size: 11px; line-height: 1.6; color: #7C7160; margin: 8px 0 12px; }
+.scan-btns { display: flex; gap: 10px; }
+.scan-btns .go { flex: 1; }
+
+.scan-badge {
+  position: absolute; top: 8px; left: 8px; z-index: 2;
+  width: 26px; height: 26px; padding: 0;
+  border: 1px solid rgba(201, 161, 90, 0.25); border-radius: 50%;
+  background: rgba(20, 17, 14, 0.7); color: #C9A15A;
+  font-size: 13px; line-height: 1; cursor: pointer;
+}

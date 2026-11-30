@@ -5,6 +5,7 @@ import android.app.AlertDialog;
 import android.app.PendingIntent;
 import android.content.DialogInterface;
 import android.content.Intent;
+import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadata;
@@ -133,7 +134,15 @@ public class MainActivity extends Activity {
         super.onCreate(b);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
-        I18n.init(getResources().getConfiguration().locale);
+        // 用户显式选过的语言优先；否则跟随系统。启动参数 omlang 可再覆盖（自动化测试用）。
+        SharedPreferences langSp = getSharedPreferences("omlang", MODE_PRIVATE);
+        String savedLang = langSp.getString("lang", "");
+        if ("zh".equals(savedLang) || "en".equals(savedLang)) {
+            langOverride = savedLang;
+            applyNativeLang(savedLang);
+        } else {
+            I18n.init(getResources().getConfiguration().locale);
+        }
         store = new AppStore(this);
         store.seedBuiltins();
         vault = new Vault(this, store);
@@ -141,6 +150,14 @@ public class MainActivity extends Activity {
         server = new MiniServer(store, 8089);
         server.setListener(new MiniServer.Listener() {
             public void onInstalled(String json) {
+                // 局域网上传也要走同一套扫描确认；其余结果只刷新界面
+                try {
+                    JSONObject o = new JSONObject(json);
+                    if (o.optBoolean("needConfirm", false)) {
+                        js("window.BoxUI&&BoxUI.onScan(" + json + ")");
+                        return;
+                    }
+                } catch (Exception ignored) { }
                 js("window.BoxUI&&BoxUI.onPickRefresh&&BoxUI.onPickRefresh()");
             }
         });
@@ -923,7 +940,29 @@ public class MainActivity extends Activity {
 
     private void result(AppStore.Result r) {
         android.util.Log.i("box", "install result ok=" + r.ok + " msg=" + r.msg);
-        js("window.BoxUI&&BoxUI.onResult(" + r.toJson() + ")");
+        String json = r.toJson();
+        if (r.needConfirm) js("window.BoxUI&&BoxUI.onScan(" + json + ")");
+        else js("window.BoxUI&&BoxUI.onResult(" + json + ")");
+    }
+
+    /** 已装应用的扫描报告（从 pkgmeta 读，含 sha/来源/时间） */
+    private String scanReportJson(String id) {
+        JSONObject out = new JSONObject();
+        try {
+            if (id == null || !id.matches(ID_RE)) return "{\"ok\":false}";
+            JSONObject meta = store.meta(id);
+            if (meta == null) return "{\"ok\":false}";
+            out.put("ok", true);
+            out.put("id", id);
+            out.put("sha256", meta.optString("sha256", ""));
+            out.put("source", meta.optString("source", ""));
+            out.put("at", meta.optLong("at", 0));
+            JSONObject scan = meta.optJSONObject("scan");
+            out.put("scan", scan == null ? new JSONObject() : scan);
+        } catch (Exception e) {
+            return "{\"ok\":false}";
+        }
+        return out.toString();
     }
 
     private void progress(int pct) {
@@ -1158,7 +1197,43 @@ public class MainActivity extends Activity {
             if (a != null && a.length() <= 80) toast(a);
             return "";
         }
+        if ("installConfirm".equals(m)) {
+            final String tok = a;
+            new Thread(new Runnable() {
+                public void run() { result(store.confirmInstall(tok)); }
+            }).start();
+            return "";
+        }
+        if ("installCancel".equals(m)) {
+            store.cancelInstall(a);
+            return "";
+        }
+        if ("scanReport".equals(m)) {
+            return scanReportJson(a);
+        }
+        if ("setLang".equals(m)) {
+            String lang = a == null ? "" : a.toLowerCase(Locale.US);
+            if (!"zh".equals(lang) && !"en".equals(lang)) return "{\"ok\":false}";
+            langOverride = lang;
+            getSharedPreferences("omlang", MODE_PRIVATE).edit().putString("lang", lang).apply();
+            applyNativeLang(lang);
+            // 已打开的应用 WebView 也切过去，避免返回后还是旧语言
+            final String code = "window.omSetLang&&window.omSetLang(" + JSONObject.quote(lang) + ",false)";
+            runOnUiThread(new Runnable() {
+                public void run() {
+                    for (int i = 0; i < appViews.size(); i++) {
+                        try { appViews.valueAt(i).evaluateJavascript(code, null); } catch (Exception ignored) { }
+                    }
+                }
+            });
+            return "{\"ok\":true,\"lang\":\"" + lang + "\"}";
+        }
         return "{\"ok\":false,\"msg\":\"unknown\"}";
+    }
+
+    /** 原生侧语言（toast/弹窗）随界面语言切换 */
+    private void applyNativeLang(String lang) {
+        I18n.init("zh".equals(lang) ? new Locale("zh", "CN") : new Locale("en"));
     }
 
     // ---------- 应用市场 ----------

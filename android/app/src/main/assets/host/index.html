@@ -12,6 +12,7 @@
   <header>
     <h1>小盒子</h1>
     <p class="sub">OpenMini · 装一次，之后只装包</p>
+    <button id="langBtn" class="lang-btn" data-om-lang-toggle data-om-i18n-skip title="切换到中文" aria-label="切换到中文">中</button>
   </header>
 
   <nav class="main-tabs" id="mainTabs">
@@ -110,6 +111,8 @@
       <p>OpenMini 可下载安装自身新版本，也可在运行时从链接或局域网安装应用包。存档保存在你设备本地，请自行备份；卸载应用或清除浏览器数据可能永久删除存档。作者不收集你的使用数据。</p>
       <h3>开源协议</h3>
       <p>本项目以 MIT 协议开源。完整法律文本、法律合规说明见仓库的 DISCLAIMER.md。使用本软件即表示你已阅读并接受上述条款；如果不接受，请不要使用。</p>
+      <h3>安全扫描报告</h3>
+      <p>每个从外部安装的应用包，安装前都会做一次静态检查（动态代码、外联地址、账号收集、权限调用等）。在「已装应用」里长按应用卡片可查看该包的安装来源、SHA-256 与扫描报告；扫描只会读取文件，不会执行包内代码。</p>
       <p class="about-links">仓库：github.com/joeyjiaojg/openmini<br>版本：<span id="aboutVerZh">—</span></p>
     </div>
     <div id="aboutEn" class="about-doc" lang="en">
@@ -127,6 +130,8 @@
       <p>OpenMini can download and install newer versions of itself, and install packages at runtime from links or the local network. Saves live on your device — back them up yourself; uninstalling an app or clearing browser data can permanently delete them. The author does not collect your usage data.</p>
       <h3>License</h3>
       <p>Released under the MIT License. The full legal text and compliance notes are in the repository's DISCLAIMER.md. By using this software you confirm you have read and accepted the above terms; if you do not, please do not use it.</p>
+      <h3>Security scan reports</h3>
+      <p>Every package installed from an external source gets a static check before install (dynamic code, outbound endpoints, credential inputs, permission APIs). Long-press any app card under "Installed Apps" to see its source, SHA-256 and scan report. Scanning only reads files; it never executes package code.</p>
       <p class="about-links">Repository: github.com/joeyjiaojg/openmini<br>Version: <span id="aboutVerEn">—</span></p>
     </div>
   </div>
@@ -188,6 +193,21 @@
       <button id="dlgNo">取消</button>
       <button id="dlgYes" class="danger">删除</button>
     </div>
+  </div>
+</div>
+
+<!-- 安装前安全扫描报告 -->
+<div id="scanMask" class="mask"></div>
+<div id="scanSheet" class="scan-sheet">
+  <div class="grab"></div>
+  <h2>安全扫描结果</h2>
+  <p class="scan-lead" id="scanLead"></p>
+  <div class="scan-hosts" id="scanHosts"></div>
+  <div class="scan-list" id="scanList"></div>
+  <p class="scan-note">这只是静态检查，不能代替杀毒软件。看不懂的代码请不要安装；不信任的来源请直接取消。</p>
+  <div class="scan-btns">
+    <button id="scanCancel" class="go ghost">取消安装</button>
+    <button id="scanOk" class="go danger">仍然安装</button>
   </div>
 </div>
 

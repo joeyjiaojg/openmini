@@ -10,8 +10,18 @@
 <script>
 (function () {
   var nav = (navigator.language || (navigator.languages && navigator.languages[0]) || '').toLowerCase();
-  var forced = (location.search.match(/[?&]omlang=(zh|en)/i) || [])[1];
-  var zh = forced ? forced.toLowerCase() === 'zh' : /^zh\b|^zh[-_]/.test(nav);
+  var forced = window.__omLang || (location.search.match(/[?&]omlang=(zh|en)/i) || [])[1];
+  var saved = '';
+  try {
+    var cs = (document.cookie || '').split(';');
+    for (var i = 0; i < cs.length; i++) {
+      var p = cs[i].trim();
+      if (p.indexOf('om_lang=') === 0) saved = decodeURIComponent(p.substring(8));
+    }
+    if (!saved) saved = localStorage.getItem('om_lang') || '';
+  } catch (e) { }
+  var zh = forced ? String(forced).toLowerCase() === 'zh'
+    : (saved === 'zh' || saved === 'en' ? saved === 'zh' : /^zh\b|^zh[-_]/.test(nav));
   document.write('<link rel="manifest" href="./' + (zh ? 'manifest.zh.json' : 'manifest.json') + '">');
 })();
 </script>
@@ -37,6 +47,7 @@
       <p class="sub">OpenMini · Web 版</p>
     </div>
     <div class="top-actions">
+      <button id="langBtn" class="ghost lang-btn" data-om-lang-toggle data-om-i18n-skip type="button" title="切换到中文" aria-label="切换到中文">中</button>
       <button id="installBtn" class="ghost" type="button" hidden>安装到桌面</button>
     </div>
   </header>
@@ -170,6 +181,24 @@
   </div>
 </div>
 
+<!-- 安装前安全扫描 -->
+<div id="scanSheet" class="sheet" hidden>
+  <div class="sheet-card scan-card" role="dialog" aria-modal="true" aria-label="安全扫描结果">
+    <div class="sheet-head">
+      <span class="sheet-title">安全扫描结果</span>
+      <button id="scanClose" class="icon-btn" type="button" aria-label="关闭">×</button>
+    </div>
+    <p id="scanLead" class="scan-lead"></p>
+    <div id="scanHosts" class="scan-hosts"></div>
+    <div id="scanList" class="scan-list"></div>
+    <p class="pane-tip">这只是静态检查，不能代替杀毒软件。看不懂的代码请不要安装。</p>
+    <div class="scan-btns">
+      <button id="scanCancel" class="primary ghost" type="button">取消安装</button>
+      <button id="scanOk" class="primary" type="button">仍然安装</button>
+    </div>
+  </div>
+</div>
+
 <div id="toast" class="toast" role="status" aria-live="polite"></div>
 
 <noscript>
@@ -178,6 +207,7 @@
 
 <script src="./pako-inflate.js"></script>
 <script src="./zip.js"></script>
+<script src="./scan.js"></script>
 <script src="./app.js"></script>
 </body>
 </html>

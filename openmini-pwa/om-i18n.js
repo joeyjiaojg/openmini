@@ -3,6 +3,7 @@ window.OM_I18N_DICT={"小盒子":"OpenMini","小盒子 v":"OpenMini v","小盒�
  * i18n-runtime.js — OpenMini render-time translation layer
  *
  * 默认英文；仅当系统/浏览器语言为 zh* 时显示中文（原样，不翻译）。
+ * 用户可通过界面上的语言按钮切换；偏好写入 cookie + localStorage，下次启动沿用。
  * 注入到启动器与每个应用页面，在 DOM 渲染时把中文界面文案替换为英文。
  * 数据类内容（应用名/歌名/新闻正文/词库/棋牌字）用 data-om-i18n-skip 标记可跳过。
  */
@@ -11,18 +12,38 @@ window.OM_I18N_DICT={"小盒子":"OpenMini","小盒子 v":"OpenMini v","小盒�
   if (window.__omI18nReady) return;
   window.__omI18nReady = true;
 
-  // 语言：显式覆盖 > navigator.language。默认英文。
+  function readCookie(name) {
+    try {
+      var parts = document.cookie ? document.cookie.split(';') : [];
+      for (var i = 0; i < parts.length; i++) {
+        var p = parts[i].trim();
+        if (p.indexOf(name + '=') === 0) return decodeURIComponent(p.substring(name.length + 1));
+      }
+    } catch (e) { }
+    return '';
+  }
+  function writeCookie(lang) {
+    try {
+      document.cookie = 'om_lang=' + lang + '; path=/; max-age=31536000; SameSite=Lax';
+    } catch (e) { }
+  }
+  function readStore(lang) {
+    try { return window.localStorage.getItem('om_lang') || ''; } catch (e) { return ''; }
+  }
+
+  // 语言：显式覆盖 > URL 参数 > cookie/localStorage（用户偏好） > navigator.language。默认英文。
   var LANG = 'en';
   try {
     var forced = window.__omLang || (location.search.match(/[?&]omlang=(zh|en)/i) || [])[1];
+    var saved = readCookie('om_lang') || readStore();
     var nav = (navigator.language || (navigator.languages && navigator.languages[0]) || '').toLowerCase();
     if (forced) LANG = String(forced).toLowerCase();
+    else if (saved === 'zh' || saved === 'en') LANG = saved;
     else if (/^zh\b|^zh[-_]/.test(nav)) LANG = 'zh';
   } catch (e) { }
+  if (LANG !== 'zh') LANG = 'en';
   window.OM_LANG = LANG;
   document.documentElement.setAttribute('lang', LANG === 'zh' ? 'zh-CN' : 'en');
-
-  if (LANG === 'zh') return; // 中文：保留原文，零开销
 
   var DICT = window.OM_I18N_DICT || {};
   // 按 key 长度降序：先替换长句，避免短词先把长句拆掉
@@ -31,6 +52,7 @@ window.OM_I18N_DICT={"小盒子":"OpenMini","小盒子 v":"OpenMini v","小盒�
 
   function translate(s) {
     if (!s || typeof s !== 'string') return s;
+    if (LANG === 'zh') return s;             // 中文模式：原文即为中文
     // 快速路径：没有汉字就直接返回，避免对纯英文/数字反复扫描整本词典
     if (!/[\u4e00-\u9fff]/.test(s)) return s;
     var out = s;
@@ -45,17 +67,16 @@ window.OM_I18N_DICT={"小盒子":"OpenMini","小盒子 v":"OpenMini v","小盒�
   // Canvas 文本：象棋/麻将等用 fillText 画棋牌与提示，这里一并翻译。
   try {
     var CP = (window.CanvasRenderingContext2D || {}).prototype;
-    if (CP && CP.fillText) {
+    if (CP && CP.fillText && !CP.__omI18nPatched) {
+      CP.__omI18nPatched = true;
       var origFill = CP.fillText;
       CP.fillText = function (t) {
         return origFill.apply(this, [translate(t)].concat(Array.prototype.slice.call(arguments, 1)));
       };
       var origStroke = CP.strokeText;
-      if (origStroke) {
-        CP.strokeText = function (t) {
-          return origStroke.apply(this, [translate(t)].concat(Array.prototype.slice.call(arguments, 1)));
-        };
-      }
+      CP.strokeText = function (t) {
+        return origStroke.apply(this, [translate(t)].concat(Array.prototype.slice.call(arguments, 1)));
+      };
     }
   } catch (e) { }
 
@@ -73,17 +94,23 @@ window.OM_I18N_DICT={"小盒子":"OpenMini","小盒子 v":"OpenMini v","小盒�
     return false;
   }
 
-  // 需要翻译的属性：placeholder / title / aria-label / alt / value(button)
+  // 需要翻译的属性：placeholder / title / aria-label / alt
   var ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
   function translateEl(el) {
     if (el.nodeType !== 1 || isSkipped(el)) return;
     if (el.__omI18nDone) return;
     el.__omI18nDone = true;
     for (var a = 0; a < ATTRS.length; a++) {
-      var v = el.getAttribute(ATTRS[a]);
-      if (v && /[\u4e00-\u9fff]/.test(v)) el.setAttribute(ATTRS[a], translate(v));
+      var key = ATTRS[a];
+      var v = el.getAttribute(key);
+      if (v && /[\u4e00-\u9fff]/.test(v)) {
+        if (!el.__omOrigAttrs) el.__omOrigAttrs = {};
+        if (el.__omOrigAttrs[key] === undefined) el.__omOrigAttrs[key] = v;
+        el.setAttribute(key, translate(v));
+      }
     }
     if (el.tagName === 'INPUT' && el.type === 'button' && /[\u4e00-\u9fff]/.test(el.value || '')) {
+      if (el.__omOrigValue === undefined) el.__omOrigValue = el.value;
       el.value = translate(el.value);
     }
     // option 文本
@@ -100,17 +127,44 @@ window.OM_I18N_DICT={"小盒子":"OpenMini","小盒子 v":"OpenMini v","小盒�
       if (!n.nodeValue || !/[\u4e00-\u9fff]/.test(n.nodeValue)) continue;
       if (isSkipped(n.parentElement)) continue;
       if (!force && n.__omI18nDone) continue;
-      n.nodeValue = translate(n.nodeValue);
+      if (n.__omOrig === undefined) n.__omOrig = n.nodeValue;
+      n.nodeValue = translate(LANG === 'zh' ? n.__omOrig : n.nodeValue);
       n.__omI18nDone = true;
+    }
+  }
+
+  function restoreEl(el) {
+    if (el.__omOrigAttrs) {
+      for (var k in el.__omOrigAttrs) {
+        if (Object.prototype.hasOwnProperty.call(el.__omOrigAttrs, k)) {
+          try { el.setAttribute(k, el.__omOrigAttrs[k]); } catch (e) { }
+        }
+      }
+    }
+    if (el.__omOrigValue !== undefined) {
+      try { el.value = el.__omOrigValue; } catch (e) { }
+    }
+  }
+
+  /** 切回中文：把翻译前的原文放回，保留节点身份（事件监听器不受影响）。 */
+  function restore(root) {
+    root = root || document;
+    if (document.__omOrigTitle !== undefined) document.title = document.__omOrigTitle;
+    var els = root.querySelectorAll ? root.querySelectorAll('*') : [];
+    for (var i = 0; i < els.length; i++) restoreEl(els[i]);
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+    var node;
+    while ((node = walker.nextNode())) {
+      if (node.__omOrig !== undefined) node.nodeValue = node.__omOrig;
     }
   }
 
   function apply(root) {
     root = root || document;
     if (document.title && /[\u4e00-\u9fff]/.test(document.title)) {
+      if (document.__omOrigTitle === undefined) document.__omOrigTitle = document.title;
       document.title = translate(document.title);
     }
-    // 元素与属性
     var els = root.querySelectorAll ? root.querySelectorAll('*') : [];
     for (var i = 0; i < els.length; i++) {
       if (els[i].nodeType === 1) translateEl(els[i]);
@@ -118,9 +172,41 @@ window.OM_I18N_DICT={"小盒子":"OpenMini","小盒子 v":"OpenMini v","小盒�
     translateChildren(root);
   }
 
+  function refresh() {
+    if (LANG === 'zh') restore(document);
+    else apply(document);
+  }
+
+  /** 运行时切换语言：不重载页面，DOM 节点与事件都保留。 */
+  function setLang(lang, persist) {
+    lang = String(lang || '').toLowerCase();
+    if (lang !== 'zh' && lang !== 'en') return false;
+    if (lang === LANG && persist === false) return true;
+    LANG = lang;
+    window.OM_LANG = LANG;
+    document.documentElement.setAttribute('lang', LANG === 'zh' ? 'zh-CN' : 'en');
+    if (persist !== false) {
+      writeCookie(LANG);
+      try { window.localStorage.setItem('om_lang', LANG); } catch (e) { }
+    }
+    refresh();
+    // 同步界面上的切换按钮文案（按钮自己标记 data-om-i18n-skip，不会被翻译）
+    var btns = document.querySelectorAll('[data-om-lang-toggle]');
+    for (var i = 0; i < btns.length; i++) {
+      btns[i].textContent = LANG === 'zh' ? 'EN' : '中';
+      btns[i].setAttribute('title', LANG === 'zh' ? 'Switch to English' : '切换到中文');
+      btns[i].setAttribute('aria-label', LANG === 'zh' ? 'Switch to English' : '切换到中文');
+    }
+    try {
+      window.dispatchEvent(new CustomEvent('omlangchange', { detail: { lang: LANG } }));
+    } catch (e) { }
+    return true;
+  }
+  window.omSetLang = setLang;
+
   // 首屏
   function boot() {
-    apply(document);
+    refresh();
     // MutationObserver：捕获动态插入的 DOM（应用大多是 JS 渲染）
     if (window.MutationObserver) {
       var mo = new MutationObserver(function (records) {
@@ -131,17 +217,25 @@ window.OM_I18N_DICT={"小盒子":"OpenMini","小盒子 v":"OpenMini v","小盒�
             var n = r.addedNodes[j];
             if (n.nodeType === 1 || n.nodeType === 11) added.push(n);
             else if (n.nodeType === 3 && n.nodeValue && /[\u4e00-\u9fff]/.test(n.nodeValue) && !isSkipped(n.parentElement)) {
-              if (!n.__omI18nDone) { n.nodeValue = translate(n.nodeValue); n.__omI18nDone = true; }
+              if (!n.__omI18nDone) {
+                if (n.__omOrig === undefined) n.__omOrig = n.nodeValue;
+                if (LANG === 'en') { n.nodeValue = translate(n.nodeValue); n.__omI18nDone = true; }
+              }
             }
           }
           // 属性变化
           if (r.type === 'attributes' && r.target && r.target.nodeType === 1 && !isSkipped(r.target)) {
             var v = r.target.getAttribute(r.attributeName);
             if (v && /[\u4e00-\u9fff]/.test(v) && ATTRS.indexOf(r.attributeName) >= 0) {
-              r.target.setAttribute(r.attributeName, translate(v));
+              if (!r.target.__omOrigAttrs) r.target.__omOrigAttrs = {};
+              if (r.target.__omOrigAttrs[r.attributeName] === undefined) {
+                r.target.__omOrigAttrs[r.attributeName] = v;
+              }
+              if (LANG === 'en') r.target.setAttribute(r.attributeName, translate(v));
             }
           }
         }
+        if (LANG !== 'en') return; // 中文模式下新节点保持原文
         for (var k = 0; k < added.length; k++) {
           var a = added[k];
           if (a.nodeType === 11) { translateChildren(a); continue; }
@@ -162,8 +256,8 @@ window.OM_I18N_DICT={"小盒子":"OpenMini","小盒子 v":"OpenMini v","小盒�
       window.__omI18nObserver = mo;
     }
     // 兜底：定时再扫一次，处理某些 canvas 之外的延迟渲染
-    setTimeout(function () { apply(document); }, 300);
-    setTimeout(function () { apply(document); }, 1500);
+    setTimeout(function () { if (LANG === 'en') apply(document); }, 300);
+    setTimeout(function () { if (LANG === 'en') apply(document); }, 1500);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, false);
