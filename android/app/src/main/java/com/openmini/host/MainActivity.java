@@ -1119,6 +1119,10 @@ public class MainActivity extends Activity {
                     String tag = rel.optString("tag_name", "");
                     JSONArray assets = rel.optJSONArray("assets");
                     JSONArray out = new JSONArray();
+                    // 同一个 id 在 Release 里可能留有多个历史 zip（例如 scan-v1.0.3 ~ v1.2.6），
+                    // 每个资产都进列表就会出现多份「扫描宝」。按 id 去重，只留文件名版本最高的那个。
+                    HashMap<String, Integer> indexById = new HashMap<String, Integer>();
+                    HashMap<String, String> bestVer = new HashMap<String, String>();
                     if (assets != null) {
                         for (int i = 0; i < assets.length(); i++) {
                             JSONObject a = assets.getJSONObject(i);
@@ -1134,9 +1138,11 @@ public class MainActivity extends Activity {
                             String stem = name.substring(0, name.length() - 4);
                             int dash = stem.lastIndexOf("-v");
                             String appId;
+                            String fileVer = "";
                             if (dash > 0) {
                                 appId = stem.substring(0, dash).toLowerCase(Locale.US);
-                                item.put("version", stem.substring(dash + 2));
+                                fileVer = stem.substring(dash + 2);
+                                item.put("version", fileVer);
                             } else {
                                 appId = stem.toLowerCase(Locale.US);
                             }
@@ -1150,7 +1156,15 @@ public class MainActivity extends Activity {
                                     if (meta.has(k)) item.put(k, meta.opt(k));
                                 }
                             }
-                            out.put(item);
+                            Integer idx = indexById.get(appId);
+                            if (idx == null) {
+                                indexById.put(appId, out.length());
+                                bestVer.put(appId, fileVer);
+                                out.put(item);
+                            } else if (compareVersion(fileVer, bestVer.get(appId)) > 0) {
+                                bestVer.put(appId, fileVer);
+                                out.put(idx, item);
+                            }
                         }
                     }
                     JSONObject res = new JSONObject();
