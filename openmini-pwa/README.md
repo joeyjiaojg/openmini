@@ -73,6 +73,7 @@ python -m http.server 8080
 | **iPhone / iPad** | Safari → 分享 → **添加到主屏幕** |
 | **macOS** | Safari：文件 → **添加到程序坞**；Chrome/Edge：地址栏右侧安装图标 |
 | **Android** | Chrome：菜单 → **安装应用** / 添加到主屏幕 |
+| **荣耀 / 华为自带浏览器** | 菜单（⋮ / 三横线）→ **添加到桌面**；没有该选项就装 Chrome |
 | **Windows** | Chrome/Edge：地址栏右侧 **安装** 图标 |
 
 页面右上角的「安装到桌面 / 添加到主屏幕」按钮在支持 `beforeinstallprompt` 的浏览器里会直接弹出系统安装框；在 Android（浏览器没有地址栏安装图标）、iOS 等不触发该事件的浏览器里，点它会弹出对应平台的手动安装步骤。

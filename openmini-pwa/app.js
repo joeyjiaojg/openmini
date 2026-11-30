@@ -751,6 +751,14 @@
         'Safari：菜单「文件 → 添加到程序坞」',
         'Chrome / Edge：地址栏右侧的「安装」图标'
       ];
+    } else if (/Huawei|Honor|HarmonyOS/i.test(ua)) {
+      lines = [
+        '荣耀 / 华为自带浏览器',
+        '这个浏览器不支持一键安装，需要从菜单手动添加：',
+        '1. 点底部或右上角的菜单（⋮ / 三横线）',
+        '2. 找「添加到桌面」/「添加到主屏幕」',
+        '3. 菜单里没有的话，装 Chrome 后打开本页，⋮ →「安装应用」'
+      ];
     } else if (isAndroid()) {
       lines = [
         'Android',
