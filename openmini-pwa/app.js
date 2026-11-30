@@ -354,7 +354,9 @@
     }
     function next() {
       if (i >= list.length) {
-        return Promise.reject(new Error('下载失败（已试 ' + errs.length + ' 个源）：' + errs.join('；')));
+        console.error('[OpenMini] 各下载源失败详情：', errs);
+        return Promise.reject(new Error('下载失败（已试 ' + errs.length + ' 个源，最后：' +
+          (errs[errs.length - 1] || '未知错误') + '）'));
       }
       var u = list[i++];
       var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
