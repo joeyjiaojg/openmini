@@ -11,14 +11,9 @@
   var DB_NAME = 'openmini-pwa';
   var DB_VER = 1;
 
-  var MARKET_CATALOG =
-    'https://gh-proxy.org/https://raw.githubusercontent.com/joeyjiaojg/openmini-market/main/catalog.json';
-  var MARKET_CATALOG_DIRECT =
-    'https://raw.githubusercontent.com/joeyjiaojg/openmini-market/main/catalog.json';
-  var MARKET_RELEASE =
-    'https://gh-proxy.org/https://api.github.com/repos/joeyjiaojg/openmini-market/releases/latest';
-  var MARKET_RELEASE_DIRECT =
-    'https://api.github.com/repos/joeyjiaojg/openmini-market/releases/latest';
+  var MARKET_REPO = 'joeyjiaojg/openmini-market';
+  var MARKET_CATALOG_PATH = 'https://raw.githubusercontent.com/' + MARKET_REPO + '/main/catalog.json';
+  var MARKET_RELEASE_PATH = 'https://api.github.com/repos/' + MARKET_REPO + '/releases/latest';
   // GitHub Release 资产的下载响应没有 CORS 头，浏览器里只能走代理。
   // 单一代理挂掉就全装不了，所以准备一组候选源按顺序尝试。
   var GH_PROXIES = [
@@ -29,6 +24,11 @@
     'https://ghproxy.cc/'
   ];
   var GH_PROXY = GH_PROXIES[0];
+
+  // 同一个资源依次尝试「各代理 → 直连」，避免只挂在一根代理上。
+  function marketUrls(path) {
+    return GH_PROXIES.map(function (p) { return p + path; }).concat([path]);
+  }
 
   var MIME = {
     html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8',
@@ -574,31 +574,59 @@
 
   /* ---------------- 应用市场 ---------------- */
 
+  // 并行请求所有候选源，谁先成功用谁；避免逐个等待导致市场半天刷不出来。
   function fetchJSON(urls) {
-    var i = 0;
-    function next() {
-      if (i >= urls.length) return Promise.reject(new Error('网络不可用'));
-      var u = urls[i++];
-      return fetch(u, { mode: 'cors', cache: 'no-store' }).then(function (res) {
-        if (!res.ok) throw new Error('HTTP ' + res.status);
-        return res.json();
-      }).catch(function () { return next(); });
-    }
-    return next();
+    return new Promise(function (resolve, reject) {
+      var left = urls.length;
+      var settled = false;
+      var ctrls = [];
+      function done(data) {
+        if (settled) return;
+        settled = true;
+        ctrls.forEach(function (c) { try { c.abort(); } catch (e) {} });
+        resolve(data);
+      }
+      function fail() {
+        if (settled) return;
+        if (--left === 0) { settled = true; reject(new Error('网络不可用')); }
+      }
+      urls.forEach(function (u) {
+        var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+        if (ctrl) ctrls.push(ctrl);
+        var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 10000) : null;
+        fetch(u, {
+          mode: 'cors', cache: 'no-store',
+          signal: ctrl ? ctrl.signal : undefined
+        }).then(function (res) {
+          if (!res.ok) throw new Error('HTTP ' + res.status);
+          return res.json();
+        }).then(function (data) {
+          if (timer) clearTimeout(timer);
+          done(data);
+        }).catch(function () {
+          if (timer) clearTimeout(timer);
+          fail();
+        });
+      });
+    });
   }
 
   function loadMarket(force) {
     state.marketLoaded = false;
     state.marketError = '';
+    state.marketCached = false;
     renderMarket();
     $('#refresh').classList.add('spin');
 
-    var catalogP = fetchJSON([MARKET_CATALOG, MARKET_CATALOG_DIRECT]).catch(function () { return null; });
-    var releaseP = fetchJSON([MARKET_RELEASE, MARKET_RELEASE_DIRECT]);
+    var catalogP = fetchJSON(marketUrls(MARKET_CATALOG_PATH)).catch(function () { return null; });
+    var releaseP = fetchJSON(marketUrls(MARKET_RELEASE_PATH)).catch(function () { return null; });
 
     return Promise.all([catalogP, releaseP]).then(function (out) {
-      var catalog = out[0] || { apps: [] };
-      var release = out[1] || { assets: [] };
+      var catalog = out[0];
+      var release = out[1];
+      if (!catalog && !release) throw new Error('目录和版本接口都不可达');
+      catalog = catalog || { apps: [] };
+      release = release || { assets: [] };
       var meta = {};
       (catalog.apps || []).forEach(function (a) { meta[a.id] = a; });
 
@@ -624,6 +652,25 @@
         if (!prev || item.versionCode > prev.versionCode) byId[id] = item;
       });
 
+      // release 接口不可达时，catalog 里也有 id / 版本 / 文件名，
+      // 用 latest/download 直链兜底，市场不至于整个打不开。
+      (catalog.apps || []).forEach(function (a) {
+        var id = String(a.id || '').toLowerCase();
+        var file = String(a.file || '');
+        if (!id || !file || byId[id]) return;
+        byId[id] = {
+          id: id,
+          name: String(a.name || id),
+          desc: String(a.desc || ''),
+          category: String(a.category || '其它'),
+          icon: String(a.icon || ''),
+          version: String(a.version || ''),
+          versionCode: Number(a.versionCode || 0),
+          size: 0,
+          url: 'https://github.com/' + MARKET_REPO + '/releases/latest/download/' + encodeURIComponent(file)
+        };
+      });
+
       state.market = Object.keys(byId).map(function (k) { return byId[k]; });
       state.market.sort(function (a, b) {
         if (a.category !== b.category) return String(a.category).localeCompare(String(b.category), 'zh-CN');
@@ -631,10 +678,19 @@
       });
       state.marketLoaded = true;
       renderMarket();
+      dbPut('kv', { k: 'market', v: state.market }).catch(function () {});
     }).catch(function (e) {
-      state.marketError = e && e.message ? e.message : '网络错误';
-      state.marketLoaded = true;
-      renderMarket();
+      // 网络全挂时回退到上次成功抓取的市场列表，至少还能看到并安装应用
+      return dbGet('kv', 'market').then(function (rec) {
+        if (rec && rec.v && rec.v.length) {
+          state.market = rec.v;
+          state.marketCached = true;
+        } else {
+          state.marketError = e && e.message ? e.message : '网络错误';
+        }
+        state.marketLoaded = true;
+        renderMarket();
+      });
     }).then(function () {
       $('#refresh').classList.remove('spin');
     });
@@ -697,6 +753,10 @@
       return;
     }
     tip.hidden = true;
+    if (state.marketCached) {
+      tip.hidden = false;
+      tip.textContent = '网络不可用，下面是上次缓存的市场（点右上角 ↻ 重试）';
+    }
 
     items.forEach(function (item) {
       var row = el('div', 'row');
