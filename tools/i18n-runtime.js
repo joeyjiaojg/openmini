@@ -95,6 +95,13 @@
 
   // 需要翻译的属性：placeholder / title / aria-label / alt
   var ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
+  // 关键：只有在结果真的变化时才写回，否则 MutationObserver 会因「翻译后仍含中文」
+  // 反复触发属性回调，形成无限重入，把 WebView 主线程占死（界面看起来卡住）。
+  function setAttrIfChanged(el, key, value) {
+    try {
+      if (el.getAttribute(key) !== value) el.setAttribute(key, value);
+    } catch (e) { }
+  }
   function translateEl(el) {
     if (el.nodeType !== 1 || isSkipped(el)) return;
     if (el.__omI18nDone) return;
@@ -105,12 +112,14 @@
       if (v && /[\u4e00-\u9fff]/.test(v)) {
         if (!el.__omOrigAttrs) el.__omOrigAttrs = {};
         if (el.__omOrigAttrs[key] === undefined) el.__omOrigAttrs[key] = v;
-        el.setAttribute(key, translate(v));
+        var t = translate(v);
+        if (t !== v) setAttrIfChanged(el, key, t);
       }
     }
     if (el.tagName === 'INPUT' && el.type === 'button' && /[\u4e00-\u9fff]/.test(el.value || '')) {
       if (el.__omOrigValue === undefined) el.__omOrigValue = el.value;
-      el.value = translate(el.value);
+      var tv = translate(el.value);
+      if (tv !== el.value) el.value = tv;
     }
     // option 文本
     if (el.tagName === 'OPTION') translateChildren(el, true);
@@ -127,7 +136,8 @@
       if (isSkipped(n.parentElement)) continue;
       if (!force && n.__omI18nDone) continue;
       if (n.__omOrig === undefined) n.__omOrig = n.nodeValue;
-      n.nodeValue = translate(LANG === 'zh' ? n.__omOrig : n.nodeValue);
+      var tn = translate(LANG === 'zh' ? n.__omOrig : n.nodeValue);
+      if (tn !== n.nodeValue) n.nodeValue = tn;
       n.__omI18nDone = true;
     }
   }
@@ -154,8 +164,19 @@
     var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
     var node;
     while ((node = walker.nextNode())) {
-      if (node.__omOrig !== undefined) node.nodeValue = node.__omOrig;
+      if (node.__omOrig !== undefined && node.nodeValue !== node.__omOrig) node.nodeValue = node.__omOrig;
     }
+  }
+
+  /** 清掉翻译标记，让后续切换能重新翻译整棵 DOM（节点本身和事件都保留）。 */
+  function clearDone(root) {
+    var els = root.querySelectorAll ? root.querySelectorAll('*') : [];
+    for (var i = 0; i < els.length; i++) {
+      els[i].__omI18nDone = false;
+    }
+    var walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, null, false);
+    var node;
+    while ((node = walker.nextNode())) node.__omI18nDone = false;
   }
 
   function apply(root) {
@@ -169,6 +190,20 @@
       if (els[i].nodeType === 1) translateEl(els[i]);
     }
     translateChildren(root);
+  }
+
+  // 批量翻译/还原时先断开 MutationObserver，避免我们自己的写回被当成新 DOM 变更，
+  // 造成成千上万次回调甚至无限循环。观察者配置集中定义，断开后可原样恢复。
+  var OBS_CFG = {
+    childList: true, subtree: true, characterData: true, attributes: true,
+    attributeFilter: ATTRS
+  };
+  function refreshQuiet() {
+    var mo = window.__omI18nObserver;
+    if (mo) mo.disconnect();
+    try { refresh(); } finally {
+      if (mo) mo.observe(document.documentElement, OBS_CFG);
+    }
   }
 
   function refresh() {
@@ -188,7 +223,9 @@
       writeCookie(LANG);
       try { window.localStorage.setItem('om_lang', LANG); } catch (e) { }
     }
-    refresh();
+    // 切回中文时清掉「已翻译」标记，否则再切英文会因标记而跳过、翻不回去。
+    if (LANG === 'zh') clearDone(document);
+    refreshQuiet();
     // 同步界面上的切换按钮文案（按钮自己标记 data-om-i18n-skip，不会被翻译）
     var btns = document.querySelectorAll('[data-om-lang-toggle]');
     for (var i = 0; i < btns.length; i++) {
@@ -230,7 +267,11 @@
               if (r.target.__omOrigAttrs[r.attributeName] === undefined) {
                 r.target.__omOrigAttrs[r.attributeName] = v;
               }
-              if (LANG === 'en') r.target.setAttribute(r.attributeName, translate(v));
+              // 只写回真正变化的翻译结果；词典未覆盖的中文若原样写回会再次触发本回调。
+              if (LANG === 'en') {
+                var tv = translate(v);
+                if (tv !== v) setAttrIfChanged(r.target, r.attributeName, tv);
+              }
             }
           }
         }
@@ -248,15 +289,12 @@
           translateChildren(a);
         }
       });
-      mo.observe(document.documentElement, {
-        childList: true, subtree: true, characterData: true, attributes: true,
-        attributeFilter: ATTRS
-      });
+      mo.observe(document.documentElement, OBS_CFG);
       window.__omI18nObserver = mo;
     }
-    // 兜底：定时再扫一次，处理某些 canvas 之外的延迟渲染
-    setTimeout(function () { if (LANG === 'en') apply(document); }, 300);
-    setTimeout(function () { if (LANG === 'en') apply(document); }, 1500);
+    // 兜底：定时再扫一次，处理某些 canvas 之外的延迟渲染（同样静默执行，避免自触发）
+    setTimeout(function () { if (LANG === 'en') refreshQuiet(); }, 300);
+    setTimeout(function () { if (LANG === 'en') refreshQuiet(); }, 1500);
   }
 
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', boot, false);
