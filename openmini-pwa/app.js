@@ -606,13 +606,42 @@
     }
   }
 
+  function isTouchDevice() {
+    try {
+      return ('ontouchstart' in window) || (navigator.maxTouchPoints || 0) > 0 ||
+        (window.matchMedia && window.matchMedia('(pointer: coarse)').matches);
+    } catch (e) { return false; }
+  }
+  // 旋转偏好按 app id 持久化：null 表示跟随默认（手机自动转、桌面不转），true/false 强制。
+  function rotKey(id) { return 'om_rotate_' + id; }
+  function getRotPref(id) {
+    try {
+      var v = window.localStorage.getItem(rotKey(id));
+      return v === '1' ? true : (v === '0' ? false : null);
+    } catch (e) { return null; }
+  }
+  function setRotPref(id, val) {
+    try { window.localStorage.setItem(rotKey(id), val ? '1' : '0'); } catch (e) { }
+  }
   function applyOrientation() {
     var app = state.current;
     var wrap = $('#frameWrap');
     if (!app || !wrap) return;
     var frame = wrap.querySelector('iframe');
-    var rot = app.orientation === 'landscape' && isPortrait();
+    var btn = $('#appRotate');
+    var landscape = app.orientation === 'landscape';
+    if (btn) btn.hidden = !landscape;
+    var pref = getRotPref(app.id);
+    // 桌面浏览器不能转屏幕：默认保持正向，由用户按需手动旋转；
+    // 触屏设备仍按竖屏自动旋转，保持原有手机体验。
+    var rot = landscape && (pref === null ? (isTouchDevice() && isPortrait()) : pref);
     wrap.classList.toggle('rot', rot);
+    if (btn) {
+      var label = rot ? '转正' : '旋转';
+      btn.textContent = rot ? '▢' : '⟳';
+      btn.title = label;
+      btn.setAttribute('aria-label', label);
+    }
     if (!frame) return;
     if (rot) {
       frame.style.width = wrap.clientHeight + 'px';
@@ -1052,6 +1081,13 @@
       if (!state.current) return;
       var u = BASE + 'a/' + state.current.id + '/' + state.current.entry;
       window.open(u, '_blank', 'noopener');
+    });
+    $('#appRotate').addEventListener('click', function () {
+      if (!state.current) return;
+      var wrap = $('#frameWrap');
+      var nowRot = wrap && wrap.classList.contains('rot');
+      setRotPref(state.current.id, !nowRot);
+      applyOrientation();
     });
 
     $('#installBtn').addEventListener('click', function () {
