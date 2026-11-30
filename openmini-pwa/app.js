@@ -61,6 +61,7 @@
     return /iPad|iPhone|iPod/.test(navigator.userAgent) ||
       (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1);
   }
+  function isAndroid() { return /Android/.test(navigator.userAgent); }
   function isStandalone() {
     return (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
       navigator.standalone === true;
@@ -750,11 +751,11 @@
         'Safari：菜单「文件 → 添加到程序坞」',
         'Chrome / Edge：地址栏右侧的「安装」图标'
       ];
-    } else if (/Android/.test(ua)) {
+    } else if (isAndroid()) {
       lines = [
         'Android',
-        'Chrome：右上角菜单 →「安装应用」/「添加到主屏幕」',
-        'Edge：菜单 →「添加到手机」'
+        'Chrome：右上角 ⋮ 菜单 →「安装应用」/「添加到主屏幕」',
+        'Edge：右上角 ⋮ 菜单 →「添加到手机」'
       ];
     } else {
       lines = [
@@ -863,7 +864,13 @@
       banner.hidden = false;
       $('#iosHintClose').addEventListener('click', function () { banner.hidden = true; });
     }
-    if (isStandalone()) $('#installBtn').hidden = true;
+    var installBtn = $('#installBtn');
+    if (isIOS() || isAndroid()) {
+      installBtn.textContent = '添加到主屏幕';
+      // 这些平台的浏览器通常不触发 beforeinstallprompt，默认给出按钮入口，
+      // 点击回退到手动安装步骤；若浏览器确实触发了该事件，仍会接管点击弹原生安装框。
+      installBtn.hidden = isStandalone();
+    }
   }
 
   function registerSW() {
