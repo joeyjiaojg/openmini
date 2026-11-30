@@ -140,6 +140,22 @@ python box/tools/vault.py lsusers --dir <输出>
 
 改完只上传 `meta.json`（私有仓 `vault/meta.json` + 镜像 `meta.json`）即可，`catalog.enc` / `apps/*.enc` 不用动。
 
+### 5.1 在 APK 里直接管理账号
+
+管理员在手机上进入「私有市场」解锁后，页面底部会出现**账号管理**：列出已有账号，可直接**加用户 / 改口令 / 删用户**。底层和 `vault.py adduser/passwd/deluser` 完全同构，只重写 `meta.json` 的 `users[]`，**应用包和 catalog 都不用重新加密**。
+
+两种写回方式：
+
+1. **填 PAT（一键写回）**：token 需要对目标仓库有 `Contents: Write` 权限——密文镜像对应 `openmini-vault`，私有仓对应 `openmini-market-private`。APK 通过 GitHub Contents API 提交新的 `meta.json`（带上原文件 sha），PAT 只在本次请求里用，**不写进 APK、不保存**，提交成功后界面立刻清空。对方下次解锁即生效。
+2. **不填 PAT（导出）**：改动只在当前会话生效，页面给出完整 `meta.json`，点「复制」后到 GitHub 网页手动编辑对应仓库的 `meta.json` 提交。
+
+限制：
+
+- 只支持 v2（带 `users[]` 信封）的仓；v1 单账号仓请先用 `vault.py pack` 重建。
+- 一键写回需要能访问 `api.github.com`；网络不通时用导出方式。
+- 删用户立刻失效；改口令后对方下次解锁必须输入新口令。
+- 管理员自己的口令不能在这里改（改的是别人；主密钥信封靠管理员口令解开，要改主口令请用 `vault.py passwd` 对 admin 操作或重新 pack）。
+
 `meta.json` 里的 `users[]` 每条是 `{name, salt, iter, wrap}`：`wrap` = 用该账号口令派生的 KEK 加密的主密钥，AAD 绑定账号名。所以：
 
 - 仓里看得见「有几个账号、叫什么名字」，但**没有口令就解不开任何东西**；

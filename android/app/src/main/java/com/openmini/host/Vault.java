@@ -16,7 +16,11 @@ import java.io.InputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.text.SimpleDateFormat;
 import java.util.Arrays;
+import java.util.Date;
+import java.util.Locale;
 
 import javax.crypto.Cipher;
 import javax.crypto.Mac;
@@ -65,6 +69,7 @@ class Vault {
 
     private byte[] key;              // 解密密钥（解锁后才有）
     private JSONObject catalog;      // 明文清单：apps[] + cfg{}
+    private JSONObject meta;         // meta.json 明文（账号信封在这里，管理账号要用）
     private String user = "";
 
     Vault(Context c, AppStore store) {
@@ -121,10 +126,12 @@ class Vault {
                     } catch (Exception e) {
                         throw new IOException("保存的会话无效");
                     }
-                    JSONObject cat = fetchCatalog(k);
+                    JSONObject mt = new JSONObject(new String(fetchBytes("meta.json"), "UTF-8"));
+                    JSONObject cat = fetchCatalog(k, mt);
                     synchronized (Vault.this) {
                         key = k;
                         catalog = cat;
+                        meta = mt;
                         user = savedUser;
                     }
                 } catch (Exception e) {
@@ -132,6 +139,7 @@ class Vault {
                     synchronized (Vault.this) {
                         key = null;
                         catalog = null;
+                        meta = null;
                         user = "";
                     }
                 }
@@ -148,14 +156,15 @@ class Vault {
                             || password == null || password.length() == 0) {
                         throw new IllegalArgumentException("账号和口令都要填");
                     }
-                    JSONObject meta = new JSONObject(new String(fetchBytes("meta.json"), "UTF-8"));
+                    final JSONObject mt = new JSONObject(new String(fetchBytes("meta.json"), "UTF-8"));
                     String[] who = new String[1];
-                    byte[] k = deriveKey(meta, account.trim(), password, who);
-                    JSONObject cat = fetchCatalog(k);
+                    byte[] k = deriveKey(mt, account.trim(), password, who);
+                    JSONObject cat = fetchCatalog(k, mt);
                     final String shown = who[0] == null ? account.trim() : who[0];
                     synchronized (Vault.this) {
                         key = k;
                         catalog = cat;
+                        meta = mt;
                         user = shown;
                     }
                     if (remember) {
@@ -185,6 +194,7 @@ class Vault {
         synchronized (this) {
             key = null;
             catalog = null;
+            meta = null;
             user = "";
         }
         prefs.edit().remove("k").remove("u").apply();
@@ -202,6 +212,194 @@ class Vault {
             o = err(e.getMessage());
         }
         cb.done(o);
+    }
+
+    /** 只给界面展示的账号名，不暴露盐和信封 */
+    JSONArray usersJson() {
+        JSONArray out = new JSONArray();
+        JSONObject m;
+        synchronized (Vault.this) { m = meta; }
+        if (m == null) return out;
+        JSONArray users = m.optJSONArray("users");
+        if (users == null) return out; // v1 单账号仓
+        for (int i = 0; i < users.length(); i++) {
+            JSONObject u = users.optJSONObject(i);
+            if (u == null) continue;
+            JSONObject e = new JSONObject();
+            try { e.put("name", u.optString("name", "")); } catch (Exception ignored) {}
+            out.put(e);
+        }
+        return out;
+    }
+
+    /**
+     * 管理员在 APK 内加人 / 改密 / 删人。
+     * 只重写 meta.json 的 users[]，zip 和 catalog.enc 都不动（和 vault.py 完全同构）。
+     * token 非空时提交到 GitHub；否则把新 meta.json 返回给界面导出，手动上传。
+     */
+    void modUser(final String action, final String who, final String newName, final String newPass,
+                 final String token, final String target, final Cb cb) {
+        new Thread(new Runnable() {
+            public void run() {
+                JSONObject o = new JSONObject();
+                try {
+                    JSONObject src;
+                    byte[] mk;
+                    synchronized (Vault.this) {
+                        if (key == null || meta == null) throw new IOException("未解锁");
+                        src = meta;
+                        mk = key.clone();
+                    }
+                    JSONObject nm = new JSONObject(src.toString());
+                    JSONArray users = nm.optJSONArray("users");
+                    if (users == null) throw new IOException("旧版单账号仓不支持在应用内管理账号");
+
+                    String msg;
+                    if ("add".equals(action)) {
+                        String n = newName == null ? "" : newName.trim();
+                        if (n.length() == 0) throw new IOException("账号名不能为空");
+                        if (newPass == null || newPass.length() < 6) throw new IOException("口令至少 6 位");
+                        for (int i = 0; i < users.length(); i++) {
+                            JSONObject u = users.optJSONObject(i);
+                            if (u != null && n.equalsIgnoreCase(u.optString("name", ""))) {
+                                throw new IOException("账号已存在，改口令请用改密");
+                            }
+                        }
+                        users.put(makeEntry(n, newPass, mk, nm.optInt("iter", 200000)));
+                        msg = "已添加账号 " + n;
+                    } else if ("passwd".equals(action) || "del".equals(action)) {
+                        String t = who == null ? "" : who.trim();
+                        int hit = -1;
+                        for (int i = 0; i < users.length(); i++) {
+                            JSONObject u = users.optJSONObject(i);
+                            if (u != null && t.equalsIgnoreCase(u.optString("name", ""))) { hit = i; break; }
+                        }
+                        if (hit < 0) throw new IOException("没有这个账号：" + t);
+                        if ("passwd".equals(action)) {
+                            if (newPass == null || newPass.length() < 6) throw new IOException("新口令至少 6 位");
+                            String real = users.getJSONObject(hit).optString("name", t);
+                            users.put(hit, makeEntry(real, newPass, mk, nm.optInt("iter", 200000)));
+                            msg = "已重置 " + real + " 的口令";
+                        } else {
+                            if (users.length() <= 1) throw new IOException("最后一个账号不能删");
+                            users.remove(hit);
+                            msg = "已删除账号 " + t;
+                        }
+                    } else {
+                        throw new IOException("未知操作：" + action);
+                    }
+
+                    nm.put("updated", new SimpleDateFormat("yyyy-MM-dd", Locale.US).format(new Date()));
+                    byte[] content = nm.toString(2).getBytes("UTF-8");
+                    boolean saved = false;
+                    String tk = token == null ? "" : token.trim();
+                    if (tk.length() > 0) {
+                        commitMeta(tk, target, content);
+                        saved = true;
+                    }
+                    synchronized (Vault.this) { meta = nm; }
+                    o.put("ok", true);
+                    o.put("saved", saved);
+                    o.put("msg", msg + (saved ? "，已写回仓库" : "（仅本机生效，请导出后手动上传 meta.json）"));
+                    o.put("users", usersJson());
+                    if (!saved) o.put("meta", nm.toString(2));
+                } catch (Exception e) {
+                    String m = e.getMessage();
+                    o = err(m == null ? "操作失败" : m);
+                }
+                cb.done(o);
+            }
+        }).start();
+    }
+
+    /** 和 vault.py 的 make_entry 完全一致：随机盐 + PBKDF2 KEK + AES-GCM 包住主密钥 */
+    private static JSONObject makeEntry(String name, String password, byte[] master, int iter) throws Exception {
+        byte[] salt = new byte[16];
+        new SecureRandom().nextBytes(salt);
+        byte[] kek = pbkdf2((name + "\u001f" + password).getBytes("UTF-8"), salt, iter, 32);
+        JSONObject e = new JSONObject();
+        e.put("name", name);
+        e.put("salt", Base64.encodeToString(salt, Base64.NO_WRAP));
+        e.put("iter", iter);
+        e.put("wrap", Base64.encodeToString(encrypt(kek, master, "wrap/" + name), Base64.NO_WRAP));
+        return e;
+    }
+
+    private static byte[] encrypt(byte[] key, byte[] plain, String path) throws Exception {
+        byte[] nonce = new byte[NONCE_LEN];
+        new SecureRandom().nextBytes(nonce);
+        Cipher c = Cipher.getInstance("AES/GCM/NoPadding");
+        c.init(Cipher.ENCRYPT_MODE, new SecretKeySpec(key, "AES"), new GCMParameterSpec(TAG_BITS, nonce));
+        c.updateAAD(aad(path));
+        byte[] ct = c.doFinal(plain);
+        ByteArrayOutputStream out = new ByteArrayOutputStream();
+        out.write(MAGIC);
+        out.write(nonce);
+        out.write(ct);
+        return out.toByteArray();
+    }
+
+    /** 把新的 meta.json 提交到 GitHub Contents API */
+    private static void commitMeta(String token, String target, byte[] content) throws Exception {
+        String repo, path;
+        if ("private".equals(target)) {
+            repo = "joeyjiaojg/openmini-market-private";
+            path = "vault/meta.json";
+        } else {
+            repo = "joeyjiaojg/openmini-vault";
+            path = "meta.json";
+        }
+        String base = "https://api.github.com/repos/" + repo + "/contents/" + path;
+        JSONObject cur = new JSONObject(new String(
+                httpJson(base + "?ref=main", token, "GET", null), "UTF-8"));
+        String sha = cur.optString("sha", "");
+        if (sha.length() == 0) throw new IOException("拿不到 meta.json 的 sha");
+        JSONObject body = new JSONObject();
+        body.put("message", "OpenMini: update vault users");
+        body.put("content", Base64.encodeToString(content, Base64.NO_WRAP));
+        body.put("sha", sha);
+        body.put("branch", "main");
+        httpJson(base, token, "PUT", body.toString());
+    }
+
+    private static byte[] httpJson(String urlStr, String token, String method, String body) throws IOException {
+        HttpURLConnection c = null;
+        try {
+            c = (HttpURLConnection) new URL(urlStr).openConnection();
+            c.setRequestMethod(method);
+            c.setConnectTimeout(15000);
+            c.setReadTimeout(20000);
+            c.setInstanceFollowRedirects(true);
+            c.setRequestProperty("User-Agent", "OpenMiniHost");
+            c.setRequestProperty("Accept", "application/vnd.github+json");
+            c.setRequestProperty("Authorization", "token " + token);
+            if (body != null) {
+                c.setDoOutput(true);
+                c.setRequestProperty("Content-Type", "application/json; charset=UTF-8");
+                byte[] b = body.getBytes("UTF-8");
+                c.setFixedLengthStreamingMode(b.length);
+                java.io.OutputStream os = c.getOutputStream();
+                os.write(b);
+                os.close();
+            }
+            int code = c.getResponseCode();
+            InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            if (in != null) {
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
+                in.close();
+            }
+            if (code < 200 || code >= 300) {
+                String msg = out.toString("UTF-8");
+                try { msg = new JSONObject(msg).optString("message", msg); } catch (Exception ignored) {}
+                throw new IOException("GitHub API " + code + "：" + msg);
+            }
+            return out.toByteArray();
+        } finally {
+            if (c != null) c.disconnect();
+        }
     }
 
     void install(final String id, final Progress prog, final Cb cb) {
@@ -307,8 +505,11 @@ class Vault {
     // ---------- 取数与解密 ----------
 
     private JSONObject fetchCatalog(byte[] k) throws Exception {
-        JSONObject meta = new JSONObject(new String(fetchBytes("meta.json"), "UTF-8"));
-        String catPath = meta.optString("catalog", "catalog.enc");
+        return fetchCatalog(k, new JSONObject(new String(fetchBytes("meta.json"), "UTF-8")));
+    }
+
+    private JSONObject fetchCatalog(byte[] k, JSONObject mt) throws Exception {
+        String catPath = mt.optString("catalog", "catalog.enc");
         byte[] plain = decrypt(k, fetchBytes(catPath), catPath);
         return new JSONObject(new String(plain, "UTF-8"));
     }

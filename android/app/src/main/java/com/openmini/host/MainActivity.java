@@ -963,6 +963,26 @@ public class MainActivity extends Activity {
             });
             return "";
         }
+        if ("vaultUsers".equals(m)) return vault.usersJson().toString();
+        if ("vaultMod".equals(m)) {
+            String action = "", who = "", name = "", pass = "", token = "", target = "mirror";
+            try {
+                JSONObject p = new JSONObject(a == null || a.length() == 0 ? "{}" : a);
+                action = p.optString("action", "");
+                who = p.optString("who", "");
+                name = p.optString("name", "");
+                pass = p.optString("pass", "");
+                token = p.optString("token", "");
+                target = p.optString("target", "mirror");
+            } catch (Exception ignored) {
+            }
+            vault.modUser(action, who, name, pass, token, target, new Vault.Cb() {
+                public void done(JSONObject o) {
+                    js("window.BoxUI&&BoxUI.onVaultUsers(" + o + ")");
+                }
+            });
+            return "";
+        }
         if ("vaultInstall".equals(m)) {
             vault.install(a, new Vault.Progress() {
                 public void pct(final int p) {

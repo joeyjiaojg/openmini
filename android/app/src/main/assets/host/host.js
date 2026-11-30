@@ -15,6 +15,7 @@
   var mainView = 'market';   // 主 Tab：market / vault / installed
   var vault = { unlocked: false, user: '', count: 0 };
   var vaultApps = [];
+  var vaultUsers = [];
   var vaultBusy = false;
   var runningIds = {};   // 运行中的应用 id -> {name}，宿主切会话时推送过来
 
@@ -78,7 +79,9 @@
     vaultUnlock: function (u, p, remember) { call('vaultUnlock', { u: u, p: p, remember: !!remember }); },
     vaultLock: function () { return call('vaultLock'); },
     vaultList: function () { call('vaultList'); },
-    vaultInstall: function (id) { call('vaultInstall', id); }
+    vaultInstall: function (id) { call('vaultInstall', id); },
+    vaultUsers: function () { return call('vaultUsers'); },
+    vaultMod: function (o) { call('vaultMod', o); }
   };
 
   function host() {
@@ -353,12 +356,60 @@
       if (st && typeof st.unlocked === 'boolean') vault = st;
     } catch (e) { /* 忽略 */ }
     renderVault();
-    if (vault.unlocked) { try { h.vaultList(); } catch (e) { } }
+    if (vault.unlocked) {
+      try { h.vaultList(); } catch (e) { }
+      renderVaultUsers();
+    }
+  }
+
+  function renderVaultUsers(list) {
+    var box = $('vaultUserList');
+    if (!box) return;
+    if (list) {
+      vaultUsers = list;
+    } else {
+      var raw = '';
+      try { var h = host(); if (h) raw = h.vaultUsers(); } catch (e) { raw = ''; }
+      try { vaultUsers = JSON.parse(raw || '[]') || []; } catch (e) { vaultUsers = []; }
+    }
+    while (box.firstChild) box.removeChild(box.firstChild);
+    if (!vaultUsers.length) {
+      var none = document.createElement('div');
+      none.className = 'vault-user-none';
+      none.textContent = '（旧版单账号仓，没有账号列表）';
+      box.appendChild(none);
+      return;
+    }
+    for (var i = 0; i < vaultUsers.length; i++) {
+      var row = document.createElement('div');
+      row.className = 'vault-user-row';
+      row.textContent = vaultUsers[i].name || '?';
+      box.appendChild(row);
+    }
+  }
+
+  function doVaultMod(action) {
+    var h = host();
+    if (!h) { toast('浏览器预览不支持私有市场'); return; }
+    var payload = {
+      action: action,
+      who: ($('vuWho').value || '').trim(),
+      name: ($('vuName').value || '').trim(),
+      pass: $('vuPass').value || '',
+      token: ($('vuToken').value || '').trim(),
+      target: $('vuRepo').value || 'mirror'
+    };
+    vaultBusy = true;
+    toast('正在处理…');
+    h.vaultMod(payload);
   }
 
   function renderVault() {
     var login = $('vaultLogin'), appsBox = $('vaultApps'), lockBtn = $('vaultLockBtn');
     if (!login || !appsBox) return;
+    var admin = $('vaultAdmin');
+    if (admin) admin.hidden = !vault.unlocked;
+    if (vault.unlocked) renderVaultUsers();
     if (vault.unlocked) {
       login.style.display = 'none';
       appsBox.style.display = '';
@@ -675,6 +726,18 @@
 
     $('vaultGo').addEventListener('click', doUnlock, false);
 
+    if ($('vuAdd')) {
+      $('vuAdd').addEventListener('click', function () { doVaultMod('add'); }, false);
+      $('vuPassBtn').addEventListener('click', function () { doVaultMod('passwd'); }, false);
+      $('vuDel').addEventListener('click', function () { doVaultMod('del'); }, false);
+      $('vuCopy').addEventListener('click', function () {
+        var t = $('vuExport');
+        t.select();
+        try { document.execCommand('copy'); toast('已复制 meta.json'); }
+        catch (e) { toast('请长按选择复制'); }
+      }, false);
+    }
+
     $('vaultLockBtn').addEventListener('click', function () {
       var h = host();
       if (!h) return;
@@ -825,6 +888,19 @@
         if (r && r.msg && r.msg !== 'locked') toast(r.msg);
       }
       renderVault();
+    },
+    onVaultUsers: function (r) {
+      vaultBusy = false;
+      if (!r || !r.ok) { toast(r && r.msg ? r.msg : '操作失败'); return; }
+      renderVaultUsers(r.users || []);
+      toast(r.msg || '完成');
+      var out = $('vuExport'), cp = $('vuCopy');
+      if (out) {
+        if (r.meta) { out.value = r.meta; out.hidden = false; if (cp) cp.hidden = false; }
+        else { out.hidden = true; if (cp) cp.hidden = true; }
+      }
+      if (r.saved) $('vuToken').value = ''; // 用过的 PAT 立刻从界面清掉
+      $('vuPass').value = '';
     },
     onPickRefresh: function () {
       load();

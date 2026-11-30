@@ -634,3 +634,29 @@ input[type="url"]:focus {
   margin: 12px 2px 0; font-size: 11px; line-height: 1.6; color: #7C7160;
 }
 .vault-apps { padding-top: 4px; }
+
+/* 私有市场：管理员账号管理 */
+.vault-admin {
+  margin-top: 16px; padding: 14px 12px 10px;
+  border: 1px solid var(--line-2, #3a3327); border-radius: 14px;
+  background: rgba(201, 161, 90, 0.05);
+}
+.vault-admin-title { font-size: 13px; font-weight: 600; color: #E8D9B8; margin-bottom: 10px; }
+.vault-user-list { margin-bottom: 12px; }
+.vault-user-row {
+  padding: 7px 10px; margin-bottom: 5px;
+  font-size: 12px; color: #D8CAAA;
+  background: rgba(255, 255, 255, 0.04); border-radius: 8px;
+}
+.vault-user-none { font-size: 11px; color: #7C7160; padding: 4px 0 8px; }
+.vault-admin-btns { display: flex; gap: 8px; margin-bottom: 10px; }
+.vault-admin-btns .vault-go { padding: 10px 0; font-size: 12px; letter-spacing: 0; }
+.vault-admin select.vault-field {
+  appearance: none; width: 100%; box-sizing: border-box;
+}
+.vault-export {
+  width: 100%; box-sizing: border-box; height: 130px; margin: 8px 0;
+  font-family: ui-monospace, monospace; font-size: 10px;
+  color: #D8CAAA; background: rgba(0, 0, 0, 0.28);
+  border: 1px solid var(--line-2, #3a3327); border-radius: 8px; padding: 8px;
+}

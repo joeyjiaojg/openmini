@@ -56,6 +56,29 @@
       <div id="vaultApps" class="vault-apps">
         <div id="vaultList" class="mkt-list"></div>
       </div>
+
+      <div id="vaultAdmin" class="vault-admin" hidden>
+        <div class="vault-admin-title">账号管理（管理员）</div>
+        <div id="vaultUserList" class="vault-user-list"></div>
+
+        <input id="vuName" class="mkt-search vault-field" type="text" placeholder="新账号名" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input id="vuWho" class="mkt-search vault-field" type="text" placeholder="要改密/删除的账号名" autocomplete="off" autocapitalize="off" spellcheck="false">
+        <input id="vuPass" class="mkt-search vault-field" type="password" placeholder="口令（至少 6 位）" autocomplete="off">
+        <div class="vault-admin-btns">
+          <button id="vuAdd" class="vault-go">加用户</button>
+          <button id="vuPassBtn" class="vault-go">改口令</button>
+          <button id="vuDel" class="vault-go">删用户</button>
+        </div>
+
+        <input id="vuToken" class="mkt-search vault-field" type="password" placeholder="可选：GitHub PAT（Contents: Write）" autocomplete="off">
+        <select id="vuRepo" class="mkt-search vault-field">
+          <option value="mirror">密文镜像 openmini-vault</option>
+          <option value="private">私有仓 openmini-market-private</option>
+        </select>
+        <textarea id="vuExport" class="vault-export" readonly hidden></textarea>
+        <button id="vuCopy" class="vault-go" hidden>复制 meta.json</button>
+        <p class="vault-note">不填 PAT 时改动只在本机生效，需把导出的 meta.json 手动上传到仓库；PAT 只用于本次提交，不会保存在 APK 里。</p>
+      </div>
     </section>
   </div>
 
