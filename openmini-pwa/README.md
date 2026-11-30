@@ -104,7 +104,7 @@ Android 靠「每个应用一个虚拟域名」拿天然 origin 隔离；浏览�
 - **Android**：Chrome 103+ / Edge / 三星浏览器
 - **Windows**：Chrome 103+ / Edge 103+
 
-低于这个版本会在解压时提示「当前浏览器不支持解压」。
+解压优先用原生 `DecompressionStream('deflate-raw')`，不支持时自动回退到内置的 `pako`（纯 JS），因此部分国产浏览器内核也能装包。
 
 ### 已知限制
 
@@ -121,7 +121,8 @@ Android 靠「每个应用一个虚拟域名」拿天然 origin 隔离；浏览�
 openmini-pwa/
 ├── index.html            启动器
 ├── app.js                安装 / 市场 / 运行 / PWA
-├── zip.js                最小 ZIP 读取器（原生 DecompressionStream）
+├── zip.js                最小 ZIP 读取器（原生 DecompressionStream + pako 回退）
+├── pako-inflate.js       pako 2.1.0（MIT AND Zlib）纯 JS inflate 回退
 ├── shim.js               注入到应用页面的存档隔离层
 ├── sw.js                 Service Worker：外壳缓存 + /a/<id>/ 虚拟文件系统
 ├── style.css

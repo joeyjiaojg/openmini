@@ -9,7 +9,7 @@
  */
 'use strict';
 
-var VERSION = 'v1.0.2';
+var VERSION = 'v1.0.3';
 var CACHE = 'om-pwa-' + VERSION;
 var SCOPE = new URL(self.registration.scope);
 var BASE = SCOPE.pathname; // 例如 /openmini/
@@ -18,6 +18,7 @@ var SHELL = [
   'index.html',
   'app.js',
   'zip.js',
+  'pako-inflate.js',
   'shim.js',
   'style.css',
   'manifest.json',

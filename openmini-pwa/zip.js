@@ -2,7 +2,7 @@
  * zip.js — OpenMini PWA 的最小 ZIP 读取器
  *
  * 只做一件事：把 zip 解开成 [{path, bytes}]。
- * - 支持 store(0) 与 deflate(8)，用浏览器原生 DecompressionStream('deflate-raw')
+ * - 支持 store(0) 与 deflate(8)，优先原生 DecompressionStream('deflate-raw')，不支持时用 pako 纯 JS 回退
  * - 拒绝 zip64 / 加密 / zip-slip / 超限
  * - 自动剥掉「只有一层子目录」的外壳（和 tools/make-pkg.py 的约定一致）
  */
@@ -37,14 +37,36 @@
     return out.join('/');
   }
 
-  function inflateRaw(bytes) {
-    if (typeof DecompressionStream === 'undefined') {
-      return Promise.reject(fail('当前浏览器不支持解压（需要 DecompressionStream，iOS 16.4+ / Chrome 103+）'));
+  // 原生 DecompressionStream('deflate-raw') 优先；不支持的浏览器（部分国产内核）
+  // 回退到纯 JS 的 pako.inflateRaw，无需任何原生 API。
+  function inflateFallback(bytes, nativeErr) {
+    var pako = typeof self !== 'undefined' ? self.pako : null;
+    if (pako && typeof pako.inflateRaw === 'function') {
+      try {
+        return Promise.resolve(pako.inflateRaw(bytes));
+      } catch (e) {
+        return Promise.reject(fail('解压失败：' + (e && e.message ? e.message : e)));
+      }
     }
-    var stream = new Blob([bytes]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
-    return new Response(stream).arrayBuffer().then(function (buf) {
-      return new Uint8Array(buf);
-    });
+    return Promise.reject(fail(
+      '当前浏览器不支持解压' + (nativeErr ? '：' + nativeErr.message : '（缺少 deflate-raw 与 pako）')
+    ));
+  }
+
+  function inflateRaw(bytes) {
+    if (typeof DecompressionStream !== 'undefined') {
+      var ds = null;
+      try { ds = new DecompressionStream('deflate-raw'); } catch (e) { ds = null; }
+      if (ds) {
+        try {
+          var stream = new Blob([bytes]).stream().pipeThrough(ds);
+          return new Response(stream).arrayBuffer().then(function (buf) {
+            return new Uint8Array(buf);
+          }).catch(function (e) { return inflateFallback(bytes, e); });
+        } catch (e) { return inflateFallback(bytes, e); }
+      }
+    }
+    return inflateFallback(bytes, null);
   }
 
   function decodeName(bytes) {
