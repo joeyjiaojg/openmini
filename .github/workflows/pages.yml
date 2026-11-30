@@ -30,6 +30,28 @@ jobs:
       - name: Configure Pages
         uses: actions/configure-pages@v5
 
+      # 把市场 release 的 zip 一起打进站点：同源下载不需要 CORS，也不依赖第三方代理
+      - name: Fetch market zips
+        run: |
+          python3 - <<'PY'
+          import json, os, urllib.request
+          api = 'https://api.github.com/repos/joeyjiaojg/openmini-market/releases/latest'
+          hdr = {'User-Agent': 'openmini-pages'}
+          with urllib.request.urlopen(urllib.request.Request(api, headers=hdr), timeout=30) as r:
+              data = json.load(r)
+          out = 'openmini-pwa/packages'
+          os.makedirs(out, exist_ok=True)
+          for a in data.get('assets', []):
+              name = a.get('name', '')
+              if not name.lower().endswith('.zip'):
+                  continue
+              with urllib.request.urlopen(urllib.request.Request(a['browser_download_url'], headers=hdr), timeout=120) as src:
+                  blob = src.read()
+              with open(os.path.join(out, name), 'wb') as dst:
+                  dst.write(blob)
+              print('packaged', name, len(blob))
+          PY
+
       - name: Upload artifact
         uses: actions/upload-pages-artifact@v3
         with:

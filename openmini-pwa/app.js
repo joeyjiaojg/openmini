@@ -298,10 +298,16 @@
     });
   }
 
-  // 返回候选下载源（按顺序尝试）。GitHub 链接走代理，直链放最后兜底。
+  // 返回候选下载源（按顺序尝试）。同源打包目录优先，GitHub 链接走代理兜底。
   function normalizeUrl(url) {
     var u = String(url || '').trim();
-    if (!/^https?:\/\//i.test(u)) throw new Error('地址要以 http:// 或 https:// 开头');
+    if (!/^https?:\/\//i.test(u)) {
+      var local = new URL(u, BASE).href;
+      if (u.indexOf('packages/') < 0) return [local];
+      var file = u.split('/').pop();
+      var remote = 'https://github.com/' + MARKET_REPO + '/releases/latest/download/' + encodeURIComponent(file);
+      return [local].concat(GH_PROXIES.map(function (p) { return p + remote; })).concat([remote]);
+    }
     if (/^https?:\/\/(www\.)?github\.com\//i.test(u)) {
       return GH_PROXIES.map(function (p) { return p + u; }).concat([u]);
     }
@@ -629,35 +635,16 @@
       release = release || { assets: [] };
       var meta = {};
       (catalog.apps || []).forEach(function (a) { meta[a.id] = a; });
+      var assetsByName = {};
+      (release.assets || []).forEach(function (a) { assetsByName[a.name] = a; });
 
+      // 以 catalog 为准：版本和文件名都是它说了算，zip 从站点同源的 packages/ 拿。
       var byId = {};
-      (release.assets || []).forEach(function (a) {
-        if (!/\.zip$/i.test(a.name || '')) return;
-        var stem = a.name.replace(/\.zip$/i, '');
-        var m = stem.match(/^(.*)-v([0-9][0-9A-Za-z.\-]*)$/);
-        var id = (m ? m[1] : stem).toLowerCase();
-        var info = meta[id] || {};
-        var item = {
-          id: id,
-          name: info.name || id,
-          desc: info.desc || '',
-          category: info.category || '其它',
-          icon: info.icon || '',
-          version: info.version || (m ? m[2] : ''),
-          versionCode: Number(info.versionCode || 0),
-          size: a.size || 0,
-          url: a.browser_download_url // 安装时 normalizeUrl() 会展开成多个代理源逐个尝试
-        };
-        var prev = byId[id];
-        if (!prev || item.versionCode > prev.versionCode) byId[id] = item;
-      });
-
-      // release 接口不可达时，catalog 里也有 id / 版本 / 文件名，
-      // 用 latest/download 直链兜底，市场不至于整个打不开。
       (catalog.apps || []).forEach(function (a) {
         var id = String(a.id || '').toLowerCase();
         var file = String(a.file || '');
-        if (!id || !file || byId[id]) return;
+        if (!id || !file) return;
+        var asset = assetsByName[file];
         byId[id] = {
           id: id,
           name: String(a.name || id),
@@ -666,8 +653,29 @@
           icon: String(a.icon || ''),
           version: String(a.version || ''),
           versionCode: Number(a.versionCode || 0),
-          size: 0,
-          url: 'https://github.com/' + MARKET_REPO + '/releases/latest/download/' + encodeURIComponent(file)
+          size: asset ? (asset.size || 0) : 0,
+          url: './packages/' + file
+        };
+      });
+
+      // catalog 没列到的 release 资产也补上
+      (release.assets || []).forEach(function (a) {
+        if (!/\.zip$/i.test(a.name || '')) return;
+        var stem = a.name.replace(/\.zip$/i, '');
+        var m = stem.match(/^(.*)-v([0-9][0-9A-Za-z.\-]*)$/);
+        var id = (m ? m[1] : stem).toLowerCase();
+        if (byId[id]) return;
+        var info = meta[id] || {};
+        byId[id] = {
+          id: id,
+          name: info.name || id,
+          desc: info.desc || '',
+          category: info.category || '其它',
+          icon: info.icon || '',
+          version: info.version || (m ? m[2] : ''),
+          versionCode: Number(info.versionCode || 0),
+          size: a.size || 0,
+          url: './packages/' + a.name
         };
       });
 
