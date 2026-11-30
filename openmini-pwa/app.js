@@ -19,7 +19,16 @@
     'https://gh-proxy.org/https://api.github.com/repos/joeyjiaojg/openmini-market/releases/latest';
   var MARKET_RELEASE_DIRECT =
     'https://api.github.com/repos/joeyjiaojg/openmini-market/releases/latest';
-  var GH_PROXY = 'https://gh-proxy.org/';
+  // GitHub Release 资产的下载响应没有 CORS 头，浏览器里只能走代理。
+  // 单一代理挂掉就全装不了，所以准备一组候选源按顺序尝试。
+  var GH_PROXIES = [
+    'https://gh-proxy.org/',
+    'https://gh-proxy.com/',
+    'https://ghfast.top/',
+    'https://ghproxy.net/',
+    'https://ghproxy.cc/'
+  ];
+  var GH_PROXY = GH_PROXIES[0];
 
   var MIME = {
     html: 'text/html; charset=utf-8', htm: 'text/html; charset=utf-8',
@@ -289,18 +298,40 @@
     });
   }
 
+  // 返回候选下载源（按顺序尝试）。GitHub 链接走代理，直链放最后兜底。
   function normalizeUrl(url) {
     var u = String(url || '').trim();
     if (!/^https?:\/\//i.test(u)) throw new Error('地址要以 http:// 或 https:// 开头');
-    if (/^https:\/\/github\.com\//i.test(u)) return GH_PROXY + u;
-    return u;
+    if (/^https?:\/\/(www\.)?github\.com\//i.test(u)) {
+      return GH_PROXIES.map(function (p) { return p + u; }).concat([u]);
+    }
+    if (/^https?:\/\/raw\.githubusercontent\.com\//i.test(u)) {
+      return [u].concat(GH_PROXIES.map(function (p) { return p + u; }));
+    }
+    return [u];
   }
 
-  function fetchZip(url, onProgress) {
-    return fetch(url, { mode: 'cors', cache: 'no-store' }).then(function (res) {
-      if (!res.ok) throw new Error('下载失败 HTTP ' + res.status);
+  function isZip(buf) {
+    var b = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+    return b.length === 2 && b[0] === 0x50 && b[1] === 0x4b; // 'PK'
+  }
+
+  // 逐个源尝试下载，任一源失败（网络 / CORS / 超时 / 返回非 zip）就换下一个。
+  function fetchZip(urls, onProgress) {
+    var list = Array.isArray(urls) ? urls.slice() : [urls];
+    var i = 0;
+    var errs = [];
+    function host(u) {
+      try { return new URL(u).host; } catch (e) { return String(u).slice(0, 40); }
+    }
+    function readBody(res) {
       var total = Number(res.headers.get('content-length')) || 0;
-      if (!res.body || !res.body.getReader) return res.arrayBuffer();
+      if (!res.body || !res.body.getReader) {
+        return res.arrayBuffer().then(function (buf) {
+          if (!isZip(buf)) throw new Error('返回的不是 zip 文件');
+          return buf;
+        });
+      }
       var reader = res.body.getReader();
       var chunks = [];
       var got = 0;
@@ -310,7 +341,9 @@
             var out = new Uint8Array(got);
             var off = 0;
             chunks.forEach(function (c) { out.set(c, off); off += c.length; });
-            return out.buffer;
+            var buf = out.buffer;
+            if (!isZip(buf)) throw new Error('返回的不是 zip 文件');
+            return buf;
           }
           chunks.push(r.value);
           got += r.value.length;
@@ -318,7 +351,29 @@
           return pump();
         });
       })();
-    });
+    }
+    function next() {
+      if (i >= list.length) {
+        return Promise.reject(new Error('下载失败（已试 ' + errs.length + ' 个源）：' + errs.join('；')));
+      }
+      var u = list[i++];
+      var ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+      var timer = ctrl ? setTimeout(function () { ctrl.abort(); }, 20000) : null;
+      return fetch(u, {
+        mode: 'cors', cache: 'no-store',
+        signal: ctrl ? ctrl.signal : undefined
+      }).then(function (res) {
+        if (timer) clearTimeout(timer);
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        return readBody(res);
+      }).catch(function (e) {
+        if (timer) clearTimeout(timer);
+        var why = e && e.name === 'AbortError' ? '超时' : (e && e.message ? e.message : String(e));
+        errs.push(host(u) + '：' + why);
+        return next();
+      });
+    }
+    return next();
   }
 
   function installFromFile(file) {
@@ -349,14 +404,14 @@
 
   function installFromUrl(url) {
     if (state.busy) return Promise.resolve();
-    var target;
-    try { target = normalizeUrl(url); } catch (e) { toast(e.message); return Promise.resolve(); }
+    var targets;
+    try { targets = normalizeUrl(url); } catch (e) { toast(e.message); return Promise.resolve(); }
     state.busy = true;
-    showProgress('正在下载…', 0.02);
-    return fetchZip(target, function (r) { setProgress('正在下载… ' + Math.round(r * 100) + '%', r * 0.8); })
+    showProgress('正在下载…（共 ' + targets.length + ' 个源）', 0.02);
+    return fetchZip(targets, function (r) { setProgress('正在下载… ' + Math.round(r * 100) + '%', r * 0.8); })
       .then(function (buf) {
         setProgress('正在解压…', 0.85);
-        return installZipBuffer(buf, target);
+        return installZipBuffer(buf, String(url));
       })
       .then(function (meta) {
         return refreshApps().then(function () { return meta; });
@@ -368,7 +423,9 @@
       })
       .catch(function (e) {
         finishProgress();
-        toast('安装失败：' + (e && e.message ? e.message : e));
+        var msg = e && e.message ? e.message : String(e);
+        if (/下载失败/.test(msg)) msg += '；可改用「本地文件」装 zip';
+        toast(msg);
       })
       .then(function () { state.busy = false; });
   }
@@ -559,7 +616,7 @@
           version: info.version || (m ? m[2] : ''),
           versionCode: Number(info.versionCode || 0),
           size: a.size || 0,
-          url: GH_PROXY + a.browser_download_url
+          url: a.browser_download_url // 安装时 normalizeUrl() 会展开成多个代理源逐个尝试
         };
         var prev = byId[id];
         if (!prev || item.versionCode > prev.versionCode) byId[id] = item;
