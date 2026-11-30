@@ -157,6 +157,21 @@ cd android && ./gradlew assembleRelease
 
 不填签名信息也能编译，只是产物未签名（`app-release-unsigned.apk`），装不上而已。
 
+### CI 自动打包 + 发 Release
+
+推 tag（如 `git tag v1.23.0 && git push origin v1.23.0`）或在 Actions 里手动触发 **Build & Release APK**，工作流会构建并自动创建/更新对应 tag 的 Release，附上 `OpenMini-v<版本>.apk`。
+
+签名材料不进仓库，先在 **Settings → Secrets and variables → Actions** 里加：
+
+| Secret | 值 |
+|---|---|
+| `ANDROID_KEYSTORE_BASE64` | keystore 文件的 base64（`base64 -w0 your.keystore`） |
+| `ANDROID_KEYSTORE_PASSWORD` | store 密码 |
+| `ANDROID_KEY_ALIAS` | key alias |
+| `ANDROID_KEY_PASSWORD` | key 密码 |
+
+四个都配了才是签名包；没配会构建未签名包，文件名带 `-unsigned`，仅用于验证。版本号默认取自 `android/app/build.gradle`，手动触发时可以在 inputs 里覆盖 `versionName` / `versionCode` 和 release tag。
+
 重新生成内置应用包（可选，改动了 `apps/` 才需要）：
 
 ```bash

@@ -17,12 +17,18 @@ android {
     namespace 'com.openmini.host'
     compileSdk 34
 
+    // CI 可以用 -PomVersionName / -PomVersionCode 覆盖，本地构建仍用这里的默认值
+    def defaultVersionCode = 17
+    def defaultVersionName = "1.6.5"
+    def envVersionName = project.findProperty('omVersionName')
+    def envVersionCode = project.findProperty('omVersionCode')
+
     defaultConfig {
         applicationId "com.openmini.host"
         minSdk 21
         targetSdk 34
-        versionCode 17
-        versionName "1.6.5"
+        versionCode envVersionCode ? Integer.parseInt(envVersionCode.toString()) : defaultVersionCode
+        versionName envVersionName ? envVersionName.toString() : defaultVersionName
     }
 
     if (canSign) {
