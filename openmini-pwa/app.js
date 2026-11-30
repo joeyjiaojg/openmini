@@ -818,6 +818,7 @@
     });
     $('#view-market').classList.toggle('on', name === 'market');
     $('#view-installed').classList.toggle('on', name === 'installed');
+    $('#view-about').classList.toggle('on', name === 'about');
   }
 
   function openSheet() { $('#sheet').hidden = false; document.body.classList.add('sheet-open'); }

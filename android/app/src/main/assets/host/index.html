@@ -18,6 +18,7 @@
     <button class="main-tab on" data-view="market">应用市场</button>
     <button class="main-tab" data-view="vault">私有市场</button>
     <button class="main-tab" data-view="installed">已装应用</button>
+    <button class="main-tab" data-view="about">关于</button>
   </nav>
 
   <div id="view-market" class="view on">
@@ -91,6 +92,43 @@
     </div>
 
     <button id="add" class="add">＋ 装一个应用</button>
+  </div>
+
+  <div id="view-about" class="view" data-om-i18n-skip>
+    <div id="aboutZh" class="about-doc" lang="zh-CN">
+      <h2>关于 OpenMini</h2>
+      <p class="about-lead">OpenMini（小盒子）是个人非商业的业余项目，主要给作者自己用、分享给认识的人。它只是一个 WebView 运行时 + zip 安装器，不是应用商店，也不是一项服务。</p>
+      <h3>它做什么</h3>
+      <p>装一次宿主，之后把普通网页（HTML/CSS/JS）打成 zip 包装进来。每个应用跑在独立的虚拟域名下，存档互不干扰；升级只换包，不丢存档。</p>
+      <h3>风险自负</h3>
+      <p>公开市场、私有市场里的应用，以及别人发给你的 zip，都没有经过审核、恶意代码扫描、权限审计或开发者身份认证。某个应用出现在市场里，不代表它被认可或被证明安全。<strong>只安装你信任的来源。</strong></p>
+      <h3>第三方应用包</h3>
+      <p>你安装的包可能包含别人写的代码、权限申请、网络请求或数据收集。OpenMini 不核实也不控制这些行为；装什么、授予什么权限、运行什么，全部由你自己决定并负责。</p>
+      <h3>无担保 · 不担责</h3>
+      <p>本软件按「现状」提供，不提供任何明示或暗示的担保（包括适销性与特定用途适用性）。在法律允许的最大范围内，作者和贡献者对因使用本软件、任何通过它安装的应用包、或把它分享给别人而产生的任何数据丢失、设备损坏、隐私泄露或其他损害，均不承担责任。</p>
+      <h3>自更新与数据</h3>
+      <p>OpenMini 可下载安装自身新版本，也可在运行时从链接或局域网安装应用包。存档保存在你设备本地，请自行备份；卸载应用或清除浏览器数据可能永久删除存档。作者不收集你的使用数据。</p>
+      <h3>开源协议</h3>
+      <p>本项目以 MIT 协议开源。完整法律文本、法律合规说明见仓库的 DISCLAIMER.md。使用本软件即表示你已阅读并接受上述条款；如果不接受，请不要使用。</p>
+      <p class="about-links">仓库：github.com/joeyjiaojg/openmini<br>版本：<span id="aboutVerZh">—</span></p>
+    </div>
+    <div id="aboutEn" class="about-doc" lang="en">
+      <h2>About OpenMini</h2>
+      <p class="about-lead">OpenMini is a personal, non-commercial hobby project, built primarily for the author's own use and for sharing with people they know. It is only a WebView runtime plus a zip installer — not an app store, not a product or service.</p>
+      <h3>What it does</h3>
+      <p>Install the shell once, then drop in ordinary web pages (HTML/CSS/JS) as zip packages. Each app runs on its own virtual origin so saves stay isolated; upgrades replace only the package, so your saves survive.</p>
+      <h3>Use at your own risk</h3>
+      <p>Apps in the public market, the private market, or a zip someone sent you are not reviewed, malware-scanned, permission-audited, or identity-verified. An app appearing in any OpenMini market is not an endorsement or a safety signal. <strong>Only install sources you trust.</strong></p>
+      <h3>Third-party packages</h3>
+      <p>Any package you install may contain code, permissions, network calls, or data collection written by someone else. OpenMini does not verify or control that behaviour. Deciding what to install, what to grant, and what to run is entirely your responsibility.</p>
+      <h3>No warranty · No liability</h3>
+      <p>This software is provided "AS IS", without warranty of any kind, express or implied, including merchantability and fitness for a particular purpose. To the maximum extent permitted by law, the author and contributors are not liable for any data loss, device damage, privacy leakage, or other harm arising from use of this software, any package installed through it, or sharing it with others.</p>
+      <h3>Self-updates &amp; your data</h3>
+      <p>OpenMini can download and install newer versions of itself, and install packages at runtime from links or the local network. Saves live on your device — back them up yourself; uninstalling an app or clearing browser data can permanently delete them. The author does not collect your usage data.</p>
+      <h3>License</h3>
+      <p>Released under the MIT License. The full legal text and compliance notes are in the repository's DISCLAIMER.md. By using this software you confirm you have read and accepted the above terms; if you do not, please do not use it.</p>
+      <p class="about-links">Repository: github.com/joeyjiaojg/openmini<br>Version: <span id="aboutVerEn">—</span></p>
+    </div>
   </div>
 
   <section id="updater" class="upd">

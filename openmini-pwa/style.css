@@ -596,3 +596,16 @@ body.dragging::after {
 @media (display-mode: standalone) {
   .wrap { padding-top: calc(env(safe-area-inset-top, 0px) + 12px); }
 }
+
+/* ---------- 关于 / 免责 ---------- */
+.about-doc { padding: 2px 2px 8px; }
+.about-doc h2 { margin: 0 0 6px; font-size: 18px; color: var(--gold-2); font-weight: 600; }
+.about-doc .about-lead { font-size: 13px; color: var(--gold); line-height: 1.65; margin: 0 0 16px; }
+.about-doc h3 { margin: 18px 0 6px; font-size: 13px; color: var(--gold-2); font-weight: 600; }
+.about-doc p { margin: 0 0 10px; font-size: 12px; line-height: 1.75; color: var(--dim); }
+.about-doc p strong { color: var(--gold-2); }
+.about-doc .about-links { margin-top: 20px; padding-top: 14px; border-top: 1px solid var(--line); font-size: 11px; color: var(--dim); line-height: 1.8; }
+/* 语言由 om-i18n.js 写入的 <html lang> 决定：中文系统显示中文，其余默认英文 */
+#aboutZh { display: none; }
+html[lang="zh-CN"] #aboutEn { display: none; }
+html[lang="zh-CN"] #aboutZh { display: block; }

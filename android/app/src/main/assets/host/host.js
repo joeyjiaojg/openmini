@@ -12,7 +12,7 @@
   var pendingDelete = null;
   var lanUrl = '';
   var suppressClick = false;
-  var mainView = 'market';   // 主 Tab：market / vault / installed
+  var mainView = 'market';   // 主 Tab：market / vault / installed / about
   var vault = { unlocked: false, user: '', count: 0 };
   var vaultApps = [];
   var vaultUsers = [];
@@ -335,6 +335,7 @@
     $('view-market').className = 'view' + (name === 'market' ? ' on' : '');
     $('view-vault').className = 'view' + (name === 'vault' ? ' on' : '');
     $('view-installed').className = 'view' + (name === 'installed' ? ' on' : '');
+    $('view-about').className = 'view' + (name === 'about' ? ' on' : '');
     if (name === 'vault') refreshVault();
   }
 
@@ -966,6 +967,8 @@
     try {
       var m = JSON.parse(h.meta());
       $('foot').textContent = '小盒子 v' + m.version + ' · OpenMini · 包体独立，装完即玩';
+      if ($('aboutVerZh')) $('aboutVerZh').textContent = 'v' + m.version;
+      if ($('aboutVerEn')) $('aboutVerEn').textContent = 'v' + m.version;
     } catch (e) { /* 忽略 */ }
   }
 
