@@ -391,10 +391,11 @@
   function doVaultMod(action) {
     var h = host();
     if (!h) { toast('浏览器预览不支持私有市场'); return; }
+    var acct = ($('vuAccount') ? $('vuAccount').value : '').trim();
     var payload = {
       action: action,
-      who: ($('vuWho').value || '').trim(),
-      name: ($('vuName').value || '').trim(),
+      who: acct,
+      name: acct,
       pass: $('vuPass').value || '',
       token: ($('vuToken').value || '').trim(),
       target: $('vuRepo').value || 'mirror'
