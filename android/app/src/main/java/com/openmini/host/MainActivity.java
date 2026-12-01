@@ -1429,16 +1429,28 @@ public class MainActivity extends Activity {
                     // 不包 createChooser：部分相机在 CHOOSER 包装下拿不到 URI 写权限
                     startActivityForResult(take, REQ_FILE_CHOOSER);
                 } else {
-                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-                    i.addCategory(Intent.CATEGORY_OPENABLE);
-                    String[] accept = params.getAcceptTypes();
-                    String type = (accept != null && accept.length > 0 && accept[0].length() > 0) ? accept[0] : "*/*";
-                    i.setType(type);
-                    if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
-                        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    /* 相册：直接进系统图库，不弹 SAF 文件管理器。
+                       ACTION_PICK 支持长按多选，绝大多数图库返回 ClipData，
+                       onActivityResult 已兼容单选/多选。 */
+                    boolean multi = params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE;
+                    Intent pick = new Intent(Intent.ACTION_PICK,
+                            MediaStore.Images.Media.EXTERNAL_CONTENT_URI);
+                    pick.setType("image/*");
+                    pick.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multi);
+                    pick.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                            | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    try {
+                        startActivityForResult(pick, REQ_FILE_CHOOSER);
+                    } catch (android.content.ActivityNotFoundException noGallery) {
+                        /* 极少数设备没有图库 app：退回 SAF，保证按钮不会没反应 */
+                        Intent doc = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                        doc.addCategory(Intent.CATEGORY_OPENABLE);
+                        doc.setType("image/*");
+                        doc.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, multi);
+                        doc.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                        startActivityForResult(doc, REQ_FILE_CHOOSER);
                     }
-                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
-                    startActivityForResult(Intent.createChooser(i, "选择文件"), REQ_FILE_CHOOSER);
                 }
                 return true;
             } catch (Exception e) {
