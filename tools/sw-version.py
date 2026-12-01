@@ -43,8 +43,14 @@ def compute_version(src):
         if not os.path.isfile(path):
             raise IOError('SHELL 文件不存在: ' + name)
         with open(path, 'rb') as fh:
-            h.update(name.encode('utf-8'))
-            h.update(fh.read())
+            data = fh.read()
+        # Git 用 text=auto 把文本规范化为 LF 存 blob；Windows 工作区通常是 CRLF。
+        # 只对文本做 CRLF→LF，二进制（图标）保持原样，保证本地/CI 同版本号。
+        if os.path.splitext(name)[1].lower() not in (
+                '.png', '.jpg', '.jpeg', '.gif', '.webp', '.ico', '.zip'):
+            data = data.replace(b'\r\n', b'\n')
+        h.update(name.encode('utf-8'))
+        h.update(data)
     return 'v1.' + h.hexdigest()[:12]
 
 
