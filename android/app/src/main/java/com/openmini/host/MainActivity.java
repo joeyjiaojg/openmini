@@ -1407,20 +1407,29 @@ public class MainActivity extends Activity {
             pendingCaptureUri = null;
             try {
                 boolean capture = params.isCaptureEnabled();
-                Intent i;
                 if (capture) {
-                    File dir = new File(getCacheDir(), ApkProvider.CAPTURE_DIR);
-                    if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create capture dir");
-                    String name = "om_" + System.currentTimeMillis() + ".jpg";
-                    File photo = new File(dir, name);
-                    pendingCaptureUri = ApkProvider.captureUri(name);
-                    i = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
-                    i.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, pendingCaptureUri);
-                    i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    // 先删旧照片，避免相机未覆盖时拿到旧图
-                    if (photo.exists()) photo.delete();
+                    /* 拍照输出必须走 MediaStore：相机 app 会 query DISPLAY_NAME/SIZE 并
+                       打开输出流写入，自定义 provider（query 返回 null + cacheDir）
+                       在多家相机上写入失败，拍完回来 WebView 读不到文件。
+                       Android 10+ 用 RELATIVE_PATH 落到 Pictures/OpenMiniScan。 */
+                    ContentValues cv = new ContentValues();
+                    cv.put(MediaStore.Images.Media.DISPLAY_NAME,
+                            "OMSCAN_" + System.currentTimeMillis() + ".jpg");
+                    cv.put(MediaStore.Images.Media.MIME_TYPE, "image/jpeg");
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                        cv.put(MediaStore.Images.Media.RELATIVE_PATH,
+                                Environment.DIRECTORY_PICTURES + "/OpenMiniScan");
+                    }
+                    pendingCaptureUri = getContentResolver()
+                            .insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, cv);
+                    if (pendingCaptureUri == null) throw new IOException("无法创建拍照文件");
+                    Intent take = new Intent(MediaStore.ACTION_IMAGE_CAPTURE);
+                    take.putExtra(MediaStore.EXTRA_OUTPUT, pendingCaptureUri);
+                    take.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    // 不包 createChooser：部分相机在 CHOOSER 包装下拿不到 URI 写权限
+                    startActivityForResult(take, REQ_FILE_CHOOSER);
                 } else {
-                    i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
                     i.addCategory(Intent.CATEGORY_OPENABLE);
                     String[] accept = params.getAcceptTypes();
                     String type = (accept != null && accept.length > 0 && accept[0].length() > 0) ? accept[0] : "*/*";
@@ -1429,8 +1438,8 @@ public class MainActivity extends Activity {
                         i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
                     }
                     i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                    startActivityForResult(Intent.createChooser(i, "选择文件"), REQ_FILE_CHOOSER);
                 }
-                startActivityForResult(Intent.createChooser(i, "选择文件"), REQ_FILE_CHOOSER);
                 return true;
             } catch (Exception e) {
                 if (filePathCallback != null) filePathCallback.onReceiveValue(null);
@@ -2452,12 +2461,33 @@ public class MainActivity extends Activity {
             installFromUri(data.getData());
         }
         if (req == REQ_FILE_CHOOSER) {
-            if (filePathCallback == null) return;
+            if (filePathCallback == null) {
+                if (pendingCaptureUri != null) {
+                    try { getContentResolver().delete(pendingCaptureUri, null, null); } catch (Exception ignored) {}
+                    pendingCaptureUri = null;
+                }
+                return;
+            }
             Uri[] result = null;
             if (res == RESULT_OK) {
                 if (pendingCaptureUri != null) {
-                    // 拍照：EXTRA_OUTPUT 指向我们自己的文件，data 里通常没有 uri
-                    result = new Uri[]{pendingCaptureUri};
+                    /* 拍照：EXTRA_OUTPUT 指向 MediaStore 文件，data 里通常没有 uri。
+                       部分相机返回 OK 却没写字节；先确认非空，否则 WebView 会拿到空图。 */
+                    boolean hasBytes = false;
+                    android.os.ParcelFileDescriptor pfd = null;
+                    try {
+                        pfd = getContentResolver().openFileDescriptor(pendingCaptureUri, "r");
+                        if (pfd != null && pfd.getStatSize() > 0) hasBytes = true;
+                    } catch (Exception ignored) {
+                    } finally {
+                        if (pfd != null) try { pfd.close(); } catch (Exception ignored) {}
+                    }
+                    if (hasBytes) {
+                        result = new Uri[]{pendingCaptureUri};
+                    } else {
+                        try { getContentResolver().delete(pendingCaptureUri, null, null); } catch (Exception ignored) {}
+                        toast("拍照未完成，请重试");
+                    }
                 } else if (data != null) {
                     Uri single = data.getData();
                     if (single != null) {
@@ -2468,6 +2498,9 @@ public class MainActivity extends Activity {
                         for (int k = 0; k < n; k++) result[k] = data.getClipData().getItemAt(k).getUri();
                     }
                 }
+            } else if (pendingCaptureUri != null) {
+                // 取消拍照：删掉 MediaStore 里刚创建的空条目，避免图库堆积空照片
+                try { getContentResolver().delete(pendingCaptureUri, null, null); } catch (Exception ignored) {}
             }
             // 拒绝或取消也要回传 null，否则 WebView 会卡住后续 input.click()
             filePathCallback.onReceiveValue(result);
