@@ -1059,12 +1059,14 @@
       refreshLan();
     }, false);
 
-    $('updBtn').addEventListener('click', function () {
+    function onUpdateAction() {
       var s = selfUpdate;
       if (selfChecking || selfDownloading) return;
       if (s && s.ok && s.hasUpdate) doSelfUpdate();
       else fetchUpdate();
-    }, false);
+    }
+    $('updBtn').addEventListener('click', onUpdateAction, false);
+    if ($('updIcon')) $('updIcon').addEventListener('click', onUpdateAction, false);
 
     $('mask').addEventListener('click', closeSheet, false);
     $('scanMask').addEventListener('click', function () {
