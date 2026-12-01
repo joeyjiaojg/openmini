@@ -114,7 +114,7 @@ def push(files, staging, message):
             if sha:
                 payload['sha'] = sha
             q = run(['gh', 'api', 'repos/%s/contents/%s' % (repo, path), '-X', 'PUT', '--input', '-'],
-                    input=json.dumps(payload))
+                    input_data=json.dumps(payload))
             print('%s %s %s' % (repo, path, 'OK' if q.returncode == 0 else 'FAIL'))
             if q.returncode:
                 print(q.stderr[-300:], file=sys.stderr)
