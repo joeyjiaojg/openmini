@@ -212,11 +212,12 @@ header .sub {
   background: rgba(255, 255, 255, 0.2);
 }
 
-/* 桌面快捷方式入口：卡片右上角（运行中应用让位给 run-x，下移到第二行） */
+/* 桌面快捷方式入口：钉在应用图标右下角（图标 46px，卡片顶内边距 16px） */
 .shortcut-btn {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  top: 38px;
+  left: calc(50% - 1px);
+  right: auto;
   z-index: 2;
   width: 24px;
   height: 24px;
@@ -228,9 +229,6 @@ header .sub {
   line-height: 1;
   padding: 0;
   cursor: pointer;
-}
-.card.running .shortcut-btn {
-  top: 34px;
 }
 .shortcut-btn:active {
   background: rgba(var(--gold-rgb), 0.32);
@@ -833,8 +831,9 @@ html[lang="zh-CN"] #aboutZh { display: block; }
 .scan-btns { display: flex; gap: 10px; }
 .scan-btns .go { flex: 1; }
 
+/* 安全报告：应用图标左上角 */
 .scan-badge {
-  position: absolute; top: 8px; left: 8px; z-index: 2;
+  position: absolute; top: 16px; left: calc(50% - 23px); z-index: 2;
   width: 26px; height: 26px; padding: 0;
   border: 1px solid rgba(var(--gold-rgb), 0.25); border-radius: 50%;
   background: rgba(20, 17, 14, 0.7); color: var(--c-c9a15a);
@@ -895,8 +894,9 @@ html[lang="zh-CN"] #aboutZh { display: block; }
 }
 
 /* ===== 已装卡片：外联记录按钮 ===== */
+/* 外联记录：应用图标右上角 */
 .net-btn {
-  position: absolute; top: 8px; right: 40px; z-index: 2;
+  position: absolute; top: 16px; left: calc(50% - 3px); right: auto; z-index: 2;
   width: 26px; height: 26px; padding: 0;
   border: 1px solid rgba(var(--gold-rgb), 0.25); border-radius: 50%;
   background: rgba(20, 17, 14, 0.7); color: var(--c-c9a15a);
