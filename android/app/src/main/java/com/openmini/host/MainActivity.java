@@ -53,6 +53,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.HashMap;
+import java.util.Date;
 import java.util.Locale;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -94,6 +95,36 @@ public class MainActivity extends Activity {
     static final String EXTRA_SHORTCUT_APP = "om_shortcut_app";
     private static final int REQ_PICK = 1001;
     private static final int REQ_INSTALL_UNKNOWN = 1002;
+    /** 应用里的 <input type="file"> / capture=environment 走这个请求码 */
+    /** 诊断日志环形缓冲（只留内存，不上传）：崩溃/桥失败/WebView 错误 */
+    private final java.util.ArrayDeque<String> diagLog = new java.util.ArrayDeque<String>();
+    private static final int DIAG_MAX = 200;
+
+    private synchronized void logDiag(String s) {
+        if (diagLog.size() >= DIAG_MAX) diagLog.pollFirst();
+        diagLog.addLast(new java.text.SimpleDateFormat("HH:mm:ss", Locale.US).format(new Date()) + " " + s);
+    }
+
+    private synchronized String diagnosticsJson() {
+        JSONObject o = new JSONObject();
+        try {
+            StringBuilder sb = new StringBuilder();
+            for (String s : diagLog) sb.append(s).append('\n');
+            o.put("ok", true);
+            o.put("text", sb.toString());
+            o.put("version", localVersion());
+            o.put("sdk", Build.VERSION.SDK_INT);
+            o.put("apps", store.listJson());
+        } catch (Exception ignored) { }
+        return o.toString();
+    }
+
+    private static final int REQ_FILE_CHOOSER = 1003;
+    /** 从备份 zip 批量恢复 */
+    private static final int REQ_RESTORE = 1004;
+    /** WebView file chooser 的回调：一次只处理一个，来自哪个 WebView 由回调本身绑定 */
+    private android.webkit.ValueCallback<Uri[]> filePathCallback = null;
+    private Uri pendingCaptureUri = null;
 
     /* 宿主自升级：检查 openmini 仓库 latest Release，从 APK 资产名解析版本。
      * tag（v1.5.0）是发布流水号，与 APK 版本（1.2.1）不同，不能拿来比较。 */
@@ -144,6 +175,14 @@ public class MainActivity extends Activity {
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        logDiag("启动 OpenMini " + localVersion() + " SDK" + Build.VERSION.SDK_INT);
+        final Thread.UncaughtExceptionHandler prev = Thread.getDefaultUncaughtExceptionHandler();
+        Thread.setDefaultUncaughtExceptionHandler(new Thread.UncaughtExceptionHandler() {
+            public void uncaughtException(Thread t, Throwable e) {
+                logDiag("崩溃: " + t.getName() + " " + e);
+                if (prev != null) prev.uncaughtException(t, e);
+            }
+        });
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         // 用户显式选过的语言优先；否则跟随系统。启动参数 omlang 可再覆盖（自动化测试用）。
@@ -209,6 +248,11 @@ public class MainActivity extends Activity {
             }
         });
 
+        // targetSdk 35+ 强制 edge-to-edge：显式声明内容不延伸到状态栏/导航栏下，
+        // 保持既有布局（顶部 FAB 的 44dp margin）在 Android 15/16 上不变。
+        if (Build.VERSION.SDK_INT >= 35) {
+            getWindow().getDecorView().setFitsSystemWindows(true);
+        }
         getWindow().getDecorView().setSystemUiVisibility(View.SYSTEM_UI_FLAG_LAYOUT_STABLE);
         setContentView(root);
 
@@ -389,6 +433,12 @@ public class MainActivity extends Activity {
         }
         w.onPause();
         w.destroy();
+        // 这个 WebView 若正等着文件选择结果，先回 null，避免回调持有已销毁的 view
+        if (filePathCallback != null) {
+            filePathCallback.onReceiveValue(null);
+            filePathCallback = null;
+            pendingCaptureUri = null;
+        }
         if (id.equals(currentAppId)) {
             currentAppId = null;
             goHome();
@@ -448,6 +498,81 @@ public class MainActivity extends Activity {
         applyOrientation(m);
         showAppView(id);
         notifyRunning();
+    }
+
+    /** 导出已装应用备份：打成 zip 交给系统分享（保存/发给别人都行） */
+    private String doBackup() {
+        final JSONObject o = new JSONObject();
+        new Thread(new Runnable() {
+            public void run() {
+                File f = null;
+                try {
+                    f = store.exportBackup();
+                    // 备份文件在 cacheDir，用 ApkProvider 的白名单路径暴露给系统分享
+                    final Uri bu = Uri.parse("content://" + ApkProvider.AUTHORITY + "/backup.zip");
+                    runOnUiThread(new Runnable() {
+                        public void run() {
+                            Intent i = new Intent(Intent.ACTION_SEND);
+                            i.setType("application/zip");
+                            i.putExtra(Intent.EXTRA_STREAM, bu);
+                            i.putExtra(Intent.EXTRA_SUBJECT, "小盒子应用备份");
+                            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                            try {
+                                startActivity(Intent.createChooser(i, "保存应用备份"));
+                                toast("备份已生成，选「保存到文件」留存");
+                            } catch (Exception e) {
+                                toast("没有可用的分享目标");
+                            }
+                        }
+                    });
+                } catch (final Exception e) {
+                    runOnUiThread(new Runnable() {
+                        public void run() { toast("备份失败：" + e.getMessage()); }
+                    });
+                }
+            }
+        }).start();
+        try { o.put("ok", true); o.put("msg", "正在生成备份"); } catch (Exception ignored) { }
+        return o.toString();
+    }
+
+    /** 从备份 zip 逐个恢复应用（复用 install 的扫描/确认/回滚链路） */
+    private void restoreBackup(final Uri uri) {
+        new Thread(new Runnable() {
+            public void run() {
+                final int[] ok = {0}, fail = {0};
+                try {
+                    InputStream in = getContentResolver().openInputStream(uri);
+                    if (in == null) throw new IOException("读不到备份文件");
+                    java.util.zip.ZipInputStream zis = new java.util.zip.ZipInputStream(in);
+                    try {
+                        java.util.zip.ZipEntry e;
+                        byte[] buf = new byte[32768];
+                        while ((e = zis.getNextEntry()) != null) {
+                            String name = e.getName();
+                            if (e.isDirectory() || !name.toLowerCase(Locale.US).endsWith(".zip")) continue;
+                            if (name.contains("..") || name.contains("/")) continue;
+                            ByteArrayOutputStream bos = new ByteArrayOutputStream();
+                            int n;
+                            while ((n = zis.read(buf)) > 0) bos.write(buf, 0, n);
+                            byte[] zip = bos.toByteArray();
+                            AppStore.Result r = store.install(new ByteArrayInputStream(zip), "backup");
+                            if (r.ok) ok[0]++; else fail[0]++;
+                        }
+                    } finally {
+                        AppStore.closeQuietly(zis);
+                    }
+                } catch (Exception e) {
+                    fail[0]++;
+                }
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        toast("恢复完成：成功 " + ok[0] + " 个，失败 " + fail[0] + " 个");
+                        js("window.BoxUI&&BoxUI.onApps&&BoxUI.onApps()");
+                    }
+                });
+            }
+        }).start();
     }
 
     /** 给已装应用创建桌面快捷方式：API 26+ 用 ShortcutManager 固定快捷方式，
@@ -551,8 +676,23 @@ public class MainActivity extends Activity {
     private class Client extends WebViewClient {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
-            logOutbound(v, req.getUrl());
-            return intercept(req.getUrl());
+            String id = appIdOfView(v);
+            Uri u = req.getUrl();
+            if (id != null && isBlocked(id, u)) {
+                logOutbound(v, u); // 仍记录，方便用户看到被拦了什么
+                return blockedResponse();
+            }
+            logOutbound(v, u);
+            return intercept(u);
+        }
+
+        @Override
+        public void onReceivedError(WebView v, WebResourceRequest req, android.webkit.WebResourceError err) {
+            try {
+                if (req.isForMainFrame() && err != null) {
+                    logDiag("页面加载失败 " + req.getUrl() + " " + err.getErrorCode() + " " + err.getDescription());
+                }
+            } catch (Exception ignored) { }
         }
 
         @Override
@@ -627,6 +767,51 @@ public class MainActivity extends Activity {
             }
             if (set.size() < 80) set.add(target.toLowerCase(Locale.US));
         } catch (Exception ignored) { }
+    }
+
+    /** 外联策略：SharedPreferences netpolicy 里每个 app 一条 "mode|host1,host2"。
+     *  mode: allow（默认，全放行）/ whitelist（只放行名单内）/ block（全断网）。
+     *  同源 *.apps.local 永远放行，策略只作用于真实外联域名。 */
+    private String netPolicyMode(String id) {
+        String raw = getSharedPreferences("netpolicy", MODE_PRIVATE).getString("np_" + id, "allow|");
+        int i = raw.indexOf('|');
+        return i < 0 ? "allow" : raw.substring(0, i);
+    }
+
+    private java.util.Set<String> netPolicyHosts(String id) {
+        java.util.Set<String> out = new java.util.HashSet<String>();
+        String raw = getSharedPreferences("netpolicy", MODE_PRIVATE).getString("np_" + id, "allow|");
+        int i = raw.indexOf('|');
+        if (i < 0) return out;
+        String[] hs = raw.substring(i + 1).split(",");
+        for (String h : hs) {
+            h = h.trim().toLowerCase(Locale.US);
+            if (h.length() > 0) out.add(h);
+        }
+        return out;
+    }
+
+    private boolean isBlocked(String id, Uri u) {
+        if (u == null) return false;
+        String host = u.getHost();
+        if (host == null) return false;
+        host = host.toLowerCase(Locale.US);
+        if (host.endsWith(DOMAIN)) return false; // 同源与代理请求不拦
+        String mode = netPolicyMode(id);
+        if ("block".equals(mode)) return true;
+        if ("whitelist".equals(mode)) {
+            java.util.Set<String> allow = netPolicyHosts(id);
+            for (String h : allow) {
+                if (host.equals(h) || host.endsWith("." + h)) return false;
+            }
+            return true;
+        }
+        return false;
+    }
+
+    private WebResourceResponse blockedResponse() {
+        return new WebResourceResponse("text/plain", "UTF-8",
+                new ByteArrayInputStream("blocked by OpenMini network policy".getBytes()));
     }
 
     /** 找出某个 WebView 属于哪个应用 */
@@ -1184,10 +1369,59 @@ public class MainActivity extends Activity {
             try {
                 out = dispatch(req.optString("m", ""), req.opt("a"));
             } catch (Exception e) {
+                logDiag("桥调用失败 " + req.optString("m", "") + ": " + e);
                 out = "{\"ok\":false,\"msg\":\"bad request\"}";
             }
             res.confirm(out == null ? "" : out);
             return true;
+        }
+
+        /** 应用页面的 <input type="file">：支持相册多选与 capture=environment 拍照。
+         *  启动器不走这里——它的 zip 选择走桥里的 pick，避免伪装页面借 chooser 装包。 */
+        @Override
+        public boolean onShowFileChooser(WebView view, android.webkit.ValueCallback<Uri[]> cb,
+                                         FileChooserParams params) {
+            if (!isAppUrl(view.getUrl())) {
+                if (cb != null) cb.onReceiveValue(null);
+                return false;
+            }
+            if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+            filePathCallback = cb;
+            pendingCaptureUri = null;
+            try {
+                boolean capture = params.isCaptureEnabled();
+                Intent i;
+                if (capture) {
+                    File dir = new File(getCacheDir(), ApkProvider.CAPTURE_DIR);
+                    if (!dir.isDirectory() && !dir.mkdirs()) throw new IOException("cannot create capture dir");
+                    String name = "om_" + System.currentTimeMillis() + ".jpg";
+                    File photo = new File(dir, name);
+                    pendingCaptureUri = ApkProvider.captureUri(name);
+                    i = new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE);
+                    i.putExtra(android.provider.MediaStore.EXTRA_OUTPUT, pendingCaptureUri);
+                    i.addFlags(Intent.FLAG_GRANT_WRITE_URI_PERMISSION | Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                    // 先删旧照片，避免相机未覆盖时拿到旧图
+                    if (photo.exists()) photo.delete();
+                } else {
+                    i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                    i.addCategory(Intent.CATEGORY_OPENABLE);
+                    String[] accept = params.getAcceptTypes();
+                    String type = (accept != null && accept.length > 0 && accept[0].length() > 0) ? accept[0] : "*/*";
+                    i.setType(type);
+                    if (params.getMode() == FileChooserParams.MODE_OPEN_MULTIPLE) {
+                        i.putExtra(Intent.EXTRA_ALLOW_MULTIPLE, true);
+                    }
+                    i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+                }
+                startActivityForResult(Intent.createChooser(i, "选择文件"), REQ_FILE_CHOOSER);
+                return true;
+            } catch (Exception e) {
+                if (filePathCallback != null) filePathCallback.onReceiveValue(null);
+                filePathCallback = null;
+                pendingCaptureUri = null;
+                toast("无法打开文件选择");
+                return false;
+            }
         }
 
         @Override
@@ -1300,6 +1534,10 @@ public class MainActivity extends Activity {
             installFromUrl(a);
             return "";
         }
+        if ("batchUpdate".equals(m)) {
+            batchUpdate(a);
+            return "";
+        }
         if ("pick".equals(m)) {
             try {
                 Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
@@ -1321,6 +1559,20 @@ public class MainActivity extends Activity {
         }
         if ("shortcut".equals(m)) {
             return createShortcut(a);
+        }
+        if ("backup".equals(m)) {
+            return doBackup();
+        }
+        if ("restore".equals(m)) {
+            try {
+                Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+                i.addCategory(Intent.CATEGORY_OPENABLE);
+                i.setType("application/zip");
+                startActivityForResult(i, REQ_RESTORE);
+            } catch (Exception e) {
+                toast("没有可用的文件选择器");
+            }
+            return "";
         }
         if ("home".equals(m)) {
             goHome();
@@ -1385,8 +1637,62 @@ public class MainActivity extends Activity {
         if ("netlog".equals(m)) {
             return netLogJson(a);
         }
+        if ("netpolicy".equals(m)) {
+            JSONObject o = new JSONObject();
+            try {
+                o.put("ok", true);
+                o.put("app", a == null ? "" : a);
+                o.put("mode", netPolicyMode(a == null ? "" : a));
+                JSONArray ha = new JSONArray();
+                for (String h : netPolicyHosts(a == null ? "" : a)) ha.put(h);
+                o.put("hosts", ha);
+            } catch (Exception ignored) { }
+            return o.toString();
+        }
+        if ("setNetpolicy".equals(m)) {
+            JSONObject o = new JSONObject();
+            try {
+                JSONObject req = new JSONObject(a == null ? "{}" : a);
+                String id = req.optString("app", "");
+                if (id == null || !id.matches(ID_RE) || store.get(id) == null) throw new IOException("应用不存在");
+                String mode = req.optString("mode", "allow");
+                if (!"allow".equals(mode) && !"whitelist".equals(mode) && !"block".equals(mode)) {
+                    throw new IOException("无效的模式");
+                }
+                StringBuilder sb = new StringBuilder(mode).append('|');
+                JSONArray hs = req.optJSONArray("hosts");
+                if (hs != null) {
+                    for (int k = 0; k < hs.length(); k++) {
+                        String h = hs.optString(k).trim().toLowerCase(Locale.US);
+                        if (h.length() > 0 && h.matches("[a-z0-9.*-]+")) {
+                            if (sb.length() > mode.length() + 1) sb.append(',');
+                            sb.append(h);
+                        }
+                    }
+                }
+                getSharedPreferences("netpolicy", MODE_PRIVATE).edit()
+                        .putString("np_" + id, sb.toString()).apply();
+                o.put("ok", true);
+            } catch (Exception e) {
+                try { o.put("ok", false); o.put("msg", e.getMessage()); } catch (Exception ignored) { }
+            }
+            return o.toString();
+        }
         if ("storage".equals(m)) {
             return storageJson();
+        }
+        if ("diagnostics".equals(m)) {
+            return diagnosticsJson();
+        }
+        if ("copyText".equals(m)) {
+            try {
+                android.content.ClipboardManager cm = (android.content.ClipboardManager)
+                        getSystemService(Context.CLIPBOARD_SERVICE);
+                if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("OpenMini", a == null ? "" : a));
+                return "true";
+            } catch (Exception e) {
+                return "false";
+            }
         }
         if ("clearCache".equals(m)) {
             return clearCacheJson();
@@ -1740,6 +2046,65 @@ public class MainActivity extends Activity {
 
     // ---------- 装包通道 ----------
 
+    /**
+     * 批量更新：只接受市场清单里带 sha256 的条目，逐个下载校验后安装。
+     * 跳过交互确认（都是已装应用的版本升级，且哈希已校验），进度回调给页面。
+     */
+    private void batchUpdate(final String arg) {
+        if (!inLauncher()) return;
+        JSONArray list;
+        try {
+            list = new JSONArray(arg == null ? "[]" : arg);
+        } catch (Exception e) {
+            js("window.BoxUI&&BoxUI.onBatchUpdate({\"done\":0,\"fail\":0,\"msg\":\"参数错误\"})");
+            return;
+        }
+        final JSONArray items = list;
+        new Thread(new Runnable() {
+            public void run() {
+                int done = 0, fail = 0;
+                for (int i = 0; i < items.length(); i++) {
+                    JSONObject o = items.optJSONObject(i);
+                    if (o == null) continue;
+                    String url = o.optString("url", "");
+                    String sha = o.optString("sha256", "");
+                    String id = o.optString("id", "");
+                    if (url.length() == 0 || sha.length() == 0
+                            || !url.startsWith("https://gh-proxy.org/https://github.com/")) {
+                        fail++;
+                        continue;
+                    }
+                    File tmp = new File(getCacheDir(), "batch_" + i + ".zip");
+                    try {
+                        download(url, tmp);
+                        FileInputStream fi = new FileInputStream(tmp);
+                        try {
+                            AppStore.Result r = store.install(fi, "url:" + safeHost(url), sha);
+                            if (r.ok) done++; else fail++;
+                        } finally {
+                            AppStore.closeQuietly(fi);
+                        }
+                    } catch (Exception e) {
+                        fail++;
+                    } finally {
+                        tmp.delete();
+                    }
+                }
+                final int d = done, f = fail;
+                runOnUiThread(new Runnable() {
+                    public void run() {
+                        JSONObject res = new JSONObject();
+                        try {
+                            res.put("done", d); res.put("fail", f);
+                            res.put("msg", "更新完成：成功 " + d + " 个，失败 " + f + " 个");
+                        } catch (Exception ignored) { }
+                        js("window.BoxUI&&BoxUI.onBatchUpdate(" + res.toString() + ")");
+                    }
+                });
+            }
+        }).start();
+    }
+
     private void installFromUrl(final String arg) {
         if (!inLauncher()) return;
         // 兼容两种入参：纯 URL 字符串，或 {"url":"...", "sha256":"...", "hint":"..."}
@@ -1915,6 +2280,32 @@ public class MainActivity extends Activity {
         super.onActivityResult(req, res, data);
         if (req == REQ_PICK && res == RESULT_OK && data != null && data.getData() != null) {
             installFromUri(data.getData());
+        }
+        if (req == REQ_FILE_CHOOSER) {
+            if (filePathCallback == null) return;
+            Uri[] result = null;
+            if (res == RESULT_OK) {
+                if (pendingCaptureUri != null) {
+                    // 拍照：EXTRA_OUTPUT 指向我们自己的文件，data 里通常没有 uri
+                    result = new Uri[]{pendingCaptureUri};
+                } else if (data != null) {
+                    Uri single = data.getData();
+                    if (single != null) {
+                        result = new Uri[]{single};
+                    } else if (data.getClipData() != null && data.getClipData().getItemCount() > 0) {
+                        int n = data.getClipData().getItemCount();
+                        result = new Uri[n];
+                        for (int k = 0; k < n; k++) result[k] = data.getClipData().getItemAt(k).getUri();
+                    }
+                }
+            }
+            // 拒绝或取消也要回传 null，否则 WebView 会卡住后续 input.click()
+            filePathCallback.onReceiveValue(result);
+            filePathCallback = null;
+            pendingCaptureUri = null;
+        }
+        if (req == REQ_RESTORE && res == RESULT_OK && data != null && data.getData() != null) {
+            restoreBackup(data.getData());
         }
         if (req == REQ_INSTALL_UNKNOWN) {
             boolean granted = Build.VERSION.SDK_INT < 26 || getPackageManager().canRequestPackageInstalls();

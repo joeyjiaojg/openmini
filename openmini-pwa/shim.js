@@ -134,31 +134,67 @@
   override('localStorage', ls);
   override('sessionStorage', ss);
 
-  // 运行时外联日志：包裹 fetch / XHR，把访问的域名上报给宿主（只记录，不拦截）
+  // 运行时外联日志 + 策略拦截：包裹 fetch / XHR，先按宿主策略判断是否放行，再上报域名
+  function policyHost(u) {
+    // 代理路径按真实目标判定
+    var proxy = String(u).match(/[?&]u=([^&]+)/);
+    if (proxy) {
+      try { return new URL(decodeURIComponent(proxy[1])).host; } catch (e) { }
+    }
+    return u.host;
+  }
+
+  function isBlocked(u) {
+    if (!bridge || typeof bridge.netpolicy !== 'function') return false;
+    var pol;
+    try { pol = bridge.netpolicy(id); } catch (e) { return false; }
+    if (!pol || !pol.mode || pol.mode === 'allow') return false;
+    var h = policyHost(u);
+    if (!h) return false;
+    if (pol.mode === 'block') return true;
+    if (pol.mode === 'whitelist') {
+      var list = pol.hosts || [];
+      for (var i = 0; i < list.length; i++) {
+        var allow = String(list[i]).toLowerCase();
+        if (allow.charAt(0) === '*') allow = allow.slice(1); // *.example.com → example.com
+        if (h === allow || h.slice(-(allow.length + 1)) === '.' + allow) return false;
+      }
+      return true;
+    }
+    return false;
+  }
+
   function recordHost(url) {
     if (!bridge || typeof bridge.netlog !== 'function') return;
     try {
       var u = new URL(String(url), location.href);
       if (u.host === location.host) return; // 同源（含 __om__/proxy）不算外联
-      var proxy = String(url).match(/[?&]u=([^&]+)/);
-      if (proxy) {
-        try { bridge.netlog(id, new URL(decodeURIComponent(proxy[1])).host); return; } catch (e) { }
-      }
-      bridge.netlog(id, u.host);
+      bridge.netlog(id, policyHost(u));
     } catch (e) { }
   }
   try {
     if (typeof window.fetch === 'function') {
       var origFetch = window.fetch;
       override('fetch', function (input, init) {
-        try { recordHost(typeof input === 'string' ? input : (input && input.url)); } catch (e) { }
+        var url = typeof input === 'string' ? input : (input && input.url);
+        try {
+          var u = new URL(String(url), location.href);
+          if (isBlocked(u)) {
+            return Promise.reject(new TypeError('blocked by OpenMini network policy'));
+          }
+          recordHost(url);
+        } catch (e) { if (e && e.name === 'TypeError' && /blocked/.test(e.message)) throw e; }
         return origFetch.apply(this, arguments);
       });
     }
     if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {
       var origOpen = window.XMLHttpRequest.prototype.open;
       window.XMLHttpRequest.prototype.open = function (method, url) {
-        try { recordHost(url); } catch (e) { }
+        try {
+          var u = new URL(String(url), location.href);
+          if (isBlocked(u)) throw new Error('blocked by OpenMini network policy');
+          recordHost(url);
+        } catch (e) { if (/blocked by OpenMini/.test(e.message)) throw e; }
         return origOpen.apply(this, arguments);
       };
     }

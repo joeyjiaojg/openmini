@@ -3,8 +3,9 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
-<meta name="theme-color" content="#14110E">
-<meta name="color-scheme" content="dark">
+<meta name="theme-color" content="#14110E" media="(prefers-color-scheme: dark)">
+<meta name="theme-color" content="#F7F3EA" media="(prefers-color-scheme: light)">
+<meta name="color-scheme" content="dark light">
 <meta name="description" content="小盒子 Web 版：装一次，之后只装包。浏览器里运行 H5 小应用。">
 <title>小盒子 · OpenMini Web</title>
 <script>
@@ -59,6 +60,7 @@
 
   <nav class="tabs" role="tablist">
     <button class="tab on" data-tab="market" role="tab" type="button">应用市场</button>
+    <button class="tab" data-tab="vault" role="tab" type="button">私有市场</button>
     <button class="tab" data-tab="installed" role="tab" type="button">已装应用</button>
     <button class="tab" data-tab="about" role="tab" type="button">关于</button>
   </nav>
@@ -68,10 +70,30 @@
       <div class="mkt-tools">
         <input id="search" class="search" type="search" placeholder="搜索应用名称 / 描述…" autocomplete="off" spellcheck="false">
         <button id="refresh" class="icon-btn" type="button" title="刷新应用市场" aria-label="刷新应用市场">↻</button>
+        <button id="updateAll" class="icon-btn" type="button" title="更新所有应用" aria-label="更新所有应用">⇩</button>
       </div>
       <div id="cats" class="cats"></div>
       <p id="marketTip" class="tip" hidden></p>
       <div id="marketList" class="list"></div>
+    </section>
+
+    <section id="view-vault" class="view" data-om-i18n-skip>
+      <div class="vault-head">
+        <div class="section-label">私有市场</div>
+        <span id="vaultBadge" class="trust-tag warn">未解锁</span>
+      </div>
+      <div id="vaultLogin" class="vault-login">
+        <p class="tip">用私有市场的账号口令解锁后，可安装加密仓里的应用，并为音乐盒等应用下发接口配置。</p>
+        <input id="vaultUser" class="search" type="text" placeholder="账号" autocomplete="username" autocapitalize="off" spellcheck="false">
+        <input id="vaultPass" class="search" type="password" placeholder="口令" autocomplete="current-password">
+        <label class="vault-remember"><input id="vaultRemember" type="checkbox"> 记住登录（密钥存在本机浏览器）</label>
+        <button id="vaultUnlockBtn" class="go" type="button">解锁</button>
+      </div>
+      <div id="vaultBody" hidden>
+        <div id="vaultInfo" class="tip"></div>
+        <button id="vaultLockBtn" class="go ghost" type="button">锁定并清除本机密钥</button>
+        <div id="vaultList" class="list"></div>
+      </div>
     </section>
 
     <section id="view-installed" class="view">
@@ -119,6 +141,11 @@
       <div class="about-tools">
         <h3>存储与隐私（Storage &amp; privacy）</h3>
         <button id="btnStorage" class="primary ghost" type="button">查看存储占用</button>
+        <button id="btnExport" class="primary ghost" type="button">导出我的应用</button>
+        <button id="btnImport" class="primary ghost" type="button">从备份恢复</button>
+        <button id="btnDiag" class="primary ghost" type="button">诊断报告</button>
+        <button id="btnTheme" class="primary ghost" type="button">主题：跟随系统</button>
+        <input id="importFile" type="file" accept="application/json,.json" hidden>
         <pre id="storageOut" class="storage-out" hidden></pre>
       </div>
     </section>
@@ -215,6 +242,7 @@
 <script src="./pako-inflate.js"></script>
 <script src="./zip.js"></script>
 <script src="./scan.js"></script>
+<script src="./vault.js"></script>
 <script src="./app.js"></script>
 </body>
 </html>

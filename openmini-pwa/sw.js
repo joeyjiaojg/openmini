@@ -9,7 +9,7 @@
  */
 'use strict';
 
-var VERSION = 'v1.0.4';
+var VERSION = 'v1.c62681076d3e';
 var CACHE = 'om-pwa-' + VERSION;
 var SCOPE = new URL(self.registration.scope);
 var BASE = SCOPE.pathname; // 例如 /openmini/
@@ -19,6 +19,7 @@ var SHELL = [
   'app.js',
   'zip.js',
   'scan.js',
+  'vault.js',
   'om-i18n.js',
   'pako-inflate.js',
   'shim.js',
@@ -172,6 +173,19 @@ function serveApp(id, rawPath) {
   path = path.replace(/^\/+/, '');
   if (path === '') path = 'index.html';
   if (/\/$/.test(path)) path += 'index.html';
+
+  // 私有市场赋能配置：和 Android 的 PART_VAULT 一样，只下发给这个应用自己
+  if (path === '__om__/vault.json') {
+    return idbGet('kv', 'vault_cfg').then(function (rec) {
+      var cfg = (rec && rec.v && rec.v[id]) ? rec.v[id] : null;
+      var body = cfg
+        ? { ok: true, app: id, cfg: cfg }
+        : { ok: false, msg: 'no-config' };
+      return new Response(JSON.stringify(body), {
+        headers: { 'Content-Type': 'application/json; charset=utf-8', 'Cache-Control': 'no-store' }
+      });
+    });
+  }
 
   return idbGet('files', id + '\n' + path).then(function (rec) {
     if (rec) return rec;

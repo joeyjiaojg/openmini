@@ -182,6 +182,19 @@
   // 注入到应用页面的 shim.js 会同步调用这两个方法
   /* 运行时外联日志：每个应用实际访问过的域名 */
   var netLog = {};
+  var netPolicyMem = {};
+  // 诊断日志（内存，不上报）：启动器自身的错误与应用抛错
+  var diagLines = [];
+  function logDiag(s) {
+    diagLines.push(new Date().toISOString().slice(11, 19) + ' ' + s);
+    if (diagLines.length > 200) diagLines.shift();
+  }
+  window.addEventListener('error', function (e) {
+    logDiag('error: ' + (e.message || '?') + ' @ ' + (e.filename || '?') + ':' + (e.lineno || 0));
+  });
+  window.addEventListener('unhandledrejection', function (e) {
+    logDiag('rejection: ' + (e.reason && e.reason.message ? e.reason.message : String(e.reason)));
+  });
   function netLogAdd(id, host) {
     if (!id || !host) return;
     if (!netLog[id]) netLog[id] = [];
@@ -197,6 +210,15 @@
     save: function (id) { saveSoon(id); },
     netlog: function (id, host) { netLogAdd(id, host); },
     netlogGet: function (id) { return (netLog[id] || []).slice(); },
+    // 外联策略：宿主侧同步读取（缓存于内存，配置时刷新）
+    netpolicy: function (id) { return netPolicyMem[id] || { mode: 'allow', hosts: [] }; },
+    setNetpolicy: function (id, pol) {
+      netPolicyMem[id] = pol;
+      return dbPut('kv', { k: 'netpolicy_' + id, v: pol });
+    },
+    diagnostics: function () {
+      return { ok: true, version: 'web', sdk: 0, text: diagLines.join('\n') };
+    },
     storage: function () {
       var out = { apps: [], appBytes: 0, musicCacheBytes: 0 };
       try {
@@ -713,13 +735,25 @@
       netBtn.addEventListener('click', function (ev) {
         ev.stopPropagation();
         var hosts = window.__om.netlogGet(app.id);
-        if (!hosts.length) { toast('「' + app.name + '」还没有访问过外部域名'); return; }
-        setTab('about');
-        var out = $('#storageOut');
-        if (out) {
-          out.textContent = '「' + app.name + '」运行期外联域名（' + hosts.length + '）：\n  · ' + hosts.join('\n  · ');
-          out.hidden = false;
+        var cur = window.__om.netpolicy(app.id) || { mode: 'allow', hosts: [] };
+        var msg = '「' + app.name + '」外联策略\n\n当前：' +
+          ({ allow: '允许所有', whitelist: '仅白名单', block: '禁止全部' }[cur.mode] || cur.mode) +
+          '\n已观察域名：' + (hosts.length ? hosts.join('、') : '（暂无）') +
+          '\n\n输入模式：allow / whitelist / block（取消=不改）';
+        var mode = window.prompt(msg, cur.mode);
+        if (mode === null) return;
+        mode = String(mode).trim();
+        if (mode !== 'allow' && mode !== 'whitelist' && mode !== 'block') {
+          toast('无效模式'); return;
         }
+        var list = cur.hosts || [];
+        if (mode === 'whitelist') {
+          var s = window.prompt('白名单域名，每行一个（支持 *.example.com）', list.join('\n'));
+          if (s === null) return;
+          list = s.split(/\r?\n/).map(function (x) { return x.trim(); }).filter(Boolean);
+        }
+        window.__om.setNetpolicy(app.id, { mode: mode, hosts: list });
+        toast('外联策略已保存');
       });
       card.appendChild(netBtn);
 
@@ -1060,6 +1094,7 @@
       tags.appendChild(el('span', 'tag', item.category));
       if (item.version) tags.appendChild(el('span', 'tag', 'v' + item.version));
       if (item.size) tags.appendChild(el('span', 'tag', fmtSize(item.size)));
+      if (item.changelog) tags.appendChild(el('span', 'tag', String(item.changelog).slice(0, 40)));
       mid.appendChild(tags);
       row.appendChild(mid);
 
@@ -1098,8 +1133,10 @@
       t.classList.toggle('on', t.getAttribute('data-tab') === name);
     });
     $('#view-market').classList.toggle('on', name === 'market');
+    $('#view-vault').classList.toggle('on', name === 'vault');
     $('#view-installed').classList.toggle('on', name === 'installed');
     $('#view-about').classList.toggle('on', name === 'about');
+    if (name === 'vault') renderVault();
   }
 
   function openSheet() { $('#sheet').hidden = false; document.body.classList.add('sheet-open'); }
@@ -1230,6 +1267,47 @@
     document.querySelectorAll('.tab').forEach(function (t) {
       t.addEventListener('click', function () { setTab(t.getAttribute('data-tab')); });
     });
+    bindVault();
+
+    if ($('#btnExport')) $('#btnExport').addEventListener('click', function () {
+      exportBackup().catch(function (e) { toast('导出失败：' + e.message); });
+    }, false);
+    // 主题：跟随系统 / 深色 / 浅色，三态循环
+    var themeOrder = ['auto', 'dark', 'light'];
+    var themeLabel = { auto: '跟随系统', dark: '深色', light: '浅色' };
+    var theme = 'auto';
+    try { theme = localStorage.getItem('om_theme') || 'auto'; } catch (e) { }
+    if (themeOrder.indexOf(theme) < 0) theme = 'auto';
+    function applyTheme() {
+      if (theme === 'auto') document.documentElement.removeAttribute('data-theme');
+      else document.documentElement.setAttribute('data-theme', theme);
+      var b = $('#btnTheme');
+      if (b) b.textContent = '主题：' + themeLabel[theme];
+      try { localStorage.setItem('om_theme', theme); } catch (e) { }
+    }
+    applyTheme();
+    if ($('#btnTheme')) $('#btnTheme').addEventListener('click', function () {
+      theme = themeOrder[(themeOrder.indexOf(theme) + 1) % themeOrder.length];
+      applyTheme();
+    }, false);
+    if ($('#btnDiag')) $('#btnDiag').addEventListener('click', function () {
+      var r = window.__om.diagnostics();
+      var out = $('#storageOut');
+      if (out) {
+        out.textContent = '诊断报告：\n' + (r.text || '（暂无日志）') +
+          '\n版本 ' + r.version + ' · ' + navigator.userAgent;
+        out.hidden = false;
+      }
+    }, false);
+    if ($('#btnImport')) $('#btnImport').addEventListener('click', function () {
+      $('#importFile').click();
+    }, false);
+    if ($('#importFile')) $('#importFile').addEventListener('change', function (ev) {
+      var f = ev.target.files && ev.target.files[0];
+      if (!f) return;
+      importBackup(f).catch(function (e) { toast('恢复失败：' + e.message); });
+      ev.target.value = '';
+    }, false);
 
     $('#add').addEventListener('click', openSheet);
     $('#sheetClose').addEventListener('click', closeSheet);
@@ -1261,6 +1339,22 @@
       renderMarket();
     });
     $('#refresh').addEventListener('click', function () { loadMarket(true); });
+    $('#updateAll').addEventListener('click', function () {
+      var ups = state.market.filter(function (it) {
+        var ins = appById(it.id);
+        return ins && versionOf(it) > versionOf(ins) && it.url;
+      });
+      if (!ups.length) { toast('没有可更新的应用'); return; }
+      toast('逐个更新 ' + ups.length + ' 个应用…');
+      (function next(i) {
+        if (i >= ups.length) { toast('批量更新结束'); return; }
+        var it = ups[i];
+        installFromUrl(it.url, {
+          sha256: it.sha256 || '', source: 'market:' + it.id, trust: 'market', trusted: false
+        }).then(function () { next(i + 1); })
+          .catch(function () { next(i + 1); });
+      })(0);
+    });
 
     // 断网启动时市场会失败；恢复联网后自动重试一次
     window.addEventListener('online', function () {
@@ -1364,15 +1458,24 @@
     bind();
     setTab('market');
     registerSW();
+    initVault();
 
     loadStorage()
-      .then(function () { return refreshApps(); })
+      .then(function () { return dbAll('kv'); })
+      .then(function (rows) {
+        rows.forEach(function (r) {
+          if (r && typeof r.k === 'string' && r.k.indexOf('netpolicy_') === 0 && r.v) {
+            netPolicyMem[r.k.slice('netpolicy_'.length)] = r.v;
+          }
+        });
+        return refreshApps();
+      })
       .then(function () {
         var q = new URLSearchParams(location.search);
         var installUrl = q.get('install');
         var openId = q.get('app');
         var tab = q.get('tab');
-        if (tab === 'installed' || tab === 'market') setTab(tab);
+        if (tab === 'installed' || tab === 'market' || tab === 'vault') setTab(tab);
         if (installUrl) {
           setTab('installed');
           installFromUrl(installUrl);
@@ -1385,6 +1488,222 @@
       .catch(function (e) {
         toast('初始化失败：' + e.message);
       });
+  }
+
+  /* ---------------- 应用数据备份 / 恢复 ---------------- */
+
+  function blobToB64(blob) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () {
+        var s = String(r.result);
+        var i = s.indexOf(',');
+        resolve(i >= 0 ? s.slice(i + 1) : s);
+      };
+      r.onerror = function () { reject(r.error || new Error('读取文件失败')); };
+      r.readAsDataURL(blob);
+    });
+  }
+
+  function b64ToBytes(s) {
+    var raw = atob(String(s));
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+
+  /** 导出所有已装应用 + 文件 + 存档为 JSON（换浏览器/清数据前留存） */
+  function exportBackup() {
+    return Promise.all([dbAll('apps'), dbAll('files'), dbAll('storage')])
+      .then(function (r) {
+        var apps = r[0], files = r[1], storage = r[2];
+        var jobs = [];
+        files.forEach(function (f) {
+          if (f.blob) jobs.push(blobToB64(f.blob).then(function (b64) { f.b64 = b64; delete f.blob; }));
+        });
+        return Promise.all(jobs).then(function () {
+          var payload = { v: 1, at: Date.now(), apps: apps, files: files, storage: storage };
+          var blob = new Blob([JSON.stringify(payload)], { type: 'application/json' });
+          var url = URL.createObjectURL(blob);
+          var a = document.createElement('a');
+          a.href = url;
+          a.download = 'openmini-backup-' + new Date().toISOString().slice(0, 10) + '.json';
+          document.body.appendChild(a);
+          a.click();
+          document.body.removeChild(a);
+          setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+          toast('已导出 ' + apps.length + ' 个应用');
+        });
+      });
+  }
+
+  /** 从备份 JSON 恢复：逐条写回 IndexedDB，冲突时覆盖 */
+  function importBackup(file) {
+    return new Promise(function (resolve, reject) {
+      var r = new FileReader();
+      r.onload = function () { resolve(r.result); };
+      r.onerror = function () { reject(r.error || new Error('读取失败')); };
+      r.readAsText(file);
+    }).then(function (text) {
+      var p = JSON.parse(text);
+      if (!p || p.v !== 1 || !Array.isArray(p.apps)) throw new Error('不是有效的备份文件');
+      var jobs = [];
+      (p.files || []).forEach(function (f) {
+        if (f.b64) {
+          f.blob = new Blob([b64ToBytes(f.b64)], { type: f.type || 'application/octet-stream' });
+          delete f.b64;
+        }
+        jobs.push(dbPut('files', f));
+      });
+      (p.apps || []).forEach(function (a) { jobs.push(dbPut('apps', a)); });
+      (p.storage || []).forEach(function (s) { jobs.push(dbPut('storage', s)); });
+      return Promise.all(jobs);
+    }).then(function () {
+      return refreshApps();
+    }).then(function () {
+      toast('恢复完成');
+    });
+  }
+
+  /* ---------------- 私有市场（加密仓） ---------------- */
+
+  var vaultReady = false;
+
+  /** 供 vault.js 存/清密钥：只写 IndexedDB kv，不写 localStorage */
+  window.__omVaultSave = function (keyBytes, user) {
+    if (!keyBytes) {
+      return dbPut('kv', { k: 'vault_session', v: null }).then(function () {
+        return dbPut('kv', { k: 'vault_cfg', v: null });
+      });
+    }
+    var s = '';
+    for (var i = 0; i < keyBytes.length; i++) s += String.fromCharCode(keyBytes[i]);
+    var b64 = btoa(s).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+    return dbPut('kv', { k: 'vault_session', v: { key: b64, user: user } });
+  };
+
+  function initVault() {
+    if (!window.OmVault) return;
+    dbGet('kv', 'vault_session').then(function (rec) {
+      var s = rec && rec.v;
+      return s && s.key ? window.OmVault.restore(s.key, s.user) : null;
+    }).then(function () {
+      vaultReady = true;
+      renderVault();
+    }).catch(function () {
+      vaultReady = true;
+      renderVault();
+    });
+  }
+
+  /** 把解密出的 cfg 按 appId 写进 kv，SW 在 /a/<id>/__om__/vault.json 时下发 */
+  function saveVaultConfig() {
+    var catalog = window.OmVault ? window.OmVault.state() : {};
+    if (!catalog.unlocked) return Promise.resolve();
+    var cfgByApp = {};
+    // OmVault 只暴露 cfgFor + apps；遍历 apps 取各自 cfg
+    window.OmVault.apps().forEach(function (a) {
+      if (!a || !a.id) return;
+      var cfg = window.OmVault.cfgFor(a.id);
+      if (cfg) cfgByApp[a.id] = cfg;
+    });
+    return dbPut('kv', { k: 'vault_cfg', v: cfgByApp });
+  }
+
+  function renderVault() {
+    if (!vaultReady || !window.OmVault) return;
+    var st = window.OmVault.state();
+    var badge = $('#vaultBadge');
+    var login = $('#vaultLogin');
+    var body = $('#vaultBody');
+    if (!badge || !login || !body) return;
+    badge.textContent = st.unlocked ? ('已解锁 · ' + st.user) : '未解锁';
+    badge.className = 'trust-tag ' + (st.unlocked ? 'ok' : 'warn');
+    login.hidden = st.unlocked;
+    body.hidden = !st.unlocked;
+    if (!st.unlocked) return;
+    var info = $('#vaultInfo');
+    if (info) info.textContent = '已解锁 · ' + st.count + ' 个私有应用 · 接口配置已下发到对应应用';
+    var list = $('#vaultList');
+    if (!list) return;
+    list.textContent = '';
+    window.OmVault.apps().forEach(function (a) {
+      if (!a || !a.id) return;
+      var row = document.createElement('div');
+      row.className = 'row';
+      var mid = document.createElement('div');
+      mid.className = 'row-mid';
+      var t = document.createElement('div');
+      t.className = 'row-name';
+      t.textContent = (a.name || a.id) + ' · v' + (a.version || '?');
+      mid.appendChild(t);
+      if (a.description || a.desc) {
+        var s = document.createElement('div');
+        s.className = 'row-desc';
+        s.textContent = a.description || a.desc || '';
+        mid.appendChild(s);
+      }
+      row.appendChild(mid);
+      var btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'row-btn';
+      btn.textContent = '安装';
+      btn.onclick = function () { doVaultInstall(a); };
+      row.appendChild(btn);
+      list.appendChild(row);
+    });
+  }
+
+  function doVaultInstall(app) {
+    var url = app.url || app.download || (app.zip && app.zip.url);
+    if (!url) { toast('这个应用没有下载地址'); return; }
+    var urls = marketUrls(String(url));
+    showProgress('下载 ' + (app.name || app.id), 0);
+    fetchZip(urls).then(function (buf) {
+      return installZipBuffer(buf, app.name || app.id, {
+        source: 'vault', trust: 'vault', trusted: true,
+        sha256: app.sha256 || null
+      });
+    }).then(function () {
+      finishProgress();
+      toast('已安装 ' + (app.name || app.id));
+      setTab('installed');
+    }).catch(function (e) {
+      finishProgress();
+      toast('安装失败：' + e.message);
+    });
+  }
+
+  function bindVault() {
+    var btn = $('#vaultUnlockBtn');
+    if (btn) btn.onclick = function () {
+      var account = ($('#vaultUser') || {}).value || '';
+      var pw = ($('#vaultPass') || {}).value || '';
+      var rem = !!($('#vaultRemember') && $('#vaultRemember').checked);
+      if (!account.trim() || !pw) { toast('请填账号和口令'); return; }
+      btn.disabled = true;
+      btn.textContent = '解锁中…';
+      window.OmVault.unlock(account, pw, rem).then(function () {
+        return saveVaultConfig();
+      }).then(function () {
+        btn.disabled = false;
+        btn.textContent = '解锁';
+        renderVault();
+        toast('私有市场已解锁');
+      }).catch(function (e) {
+        btn.disabled = false;
+        btn.textContent = '解锁';
+        toast('解锁失败：' + e.message);
+      });
+    };
+    var lockBtn = $('#vaultLockBtn');
+    if (lockBtn) lockBtn.onclick = function () {
+      window.OmVault.lock();
+      dbPut('kv', { k: 'vault_cfg', v: null }).then(function () {
+        renderVault();
+        toast('已锁定并清除本机密钥');
+      });
+    };
   }
 
   /** 查看存储占用（Web 版无音乐缓存文件，显示为 0） */

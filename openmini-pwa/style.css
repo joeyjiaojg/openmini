@@ -15,6 +15,27 @@
   --radius: 14px;
 }
 
+/* 浅色主题变量：跟随系统（auto）或手动指定 light 时生效 */
+:root[data-theme="light"] {
+  --bg: #F7F3EA; --bg-2: #FFFFFF; --bg-3: #EFE9DC;
+  --line: rgba(120, 88, 30, 0.22); --line-2: rgba(120, 88, 30, 0.36);
+  --gold: #8A6420; --gold-2: #6E4E12; --text: #241C10;
+  --dim: #6B6154; --dim-2: #8C8070; --ok: #2E7D4F; --danger: #B23A2E;
+}
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    --bg: #F7F3EA; --bg-2: #FFFFFF; --bg-3: #EFE9DC;
+    --line: rgba(120, 88, 30, 0.22); --line-2: rgba(120, 88, 30, 0.36);
+    --gold: #8A6420; --gold-2: #6E4E12; --text: #241C10;
+    --dim: #6B6154; --dim-2: #8C8070; --ok: #2E7D4F; --danger: #B23A2E;
+  }
+}
+body { background-image: radial-gradient(circle at 50% 0%, rgba(201, 161, 90, 0.10), transparent 60%); }
+:root[data-theme="light"] body { color-scheme: light; background-image: radial-gradient(circle at 50% 0%, rgba(138, 100, 32, 0.08), transparent 60%); }
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) body { color-scheme: light; background-image: radial-gradient(circle at 50% 0%, rgba(138, 100, 32, 0.08), transparent 60%); }
+}
+
 * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
 
 html, body {
@@ -631,6 +652,14 @@ html[lang="zh-CN"] #aboutZh { display: block; }
 .trust-tag { display: inline-block; font-size: 10px; padding: 1px 7px; border-radius: 6px; margin-right: 4px; }
 .trust-tag.ok { background: rgba(120, 150, 110, 0.2); color: #B7CBA8; }
 .trust-tag.warn { background: rgba(201, 161, 90, 0.22); color: var(--gold-2); }
+/* 私有市场 */
+.vault-head { display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
+.vault-head .section-label { margin-bottom: 0; }
+.vault-login { display: flex; flex-direction: column; gap: 8px; }
+.vault-login .tip { margin: 0 0 4px; }
+.vault-remember { display: flex; align-items: center; gap: 6px; font-size: 12px; color: var(--dim); }
+#vaultBody .tip { margin-bottom: 8px; }
+#vaultLockBtn { margin-bottom: 12px; }
 .scan-changes { margin-top: 4px; color: var(--gold); }
 .scan-caps { margin-bottom: 8px; }
 .scan-caps-h { font-size: 11px; color: var(--dim); margin-bottom: 6px; }

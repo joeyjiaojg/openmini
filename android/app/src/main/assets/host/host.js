@@ -88,8 +88,15 @@
     installCancel: function (t) { call('installCancel', t); },
     scanReport: function (id) { return call('scanReport', id); },
     netlog: function (id) { return call('netlog', id); },
+    netpolicy: function (id) { return call('netpolicy', id); },
+    setNetpolicy: function (o) { return call('setNetpolicy', o); },
     storage: function () { return call('storage'); },
     clearCache: function () { return call('clearCache'); },
+    batchUpdate: function (list) { call('batchUpdate', list); },
+    diagnostics: function () { return call('diagnostics'); },
+    copyText: function (s) { return call('copyText', s); },
+    backup: function () { return call('backup'); },
+    restore: function () { call('restore'); },
     setSkipLowRisk: function (v) { call('setSkipLowRisk', !!v); },
     getSkipLowRisk: function () { return call('getSkipLowRisk') === 'true'; }
   };
@@ -257,6 +264,7 @@
           sub.textContent = '已装 v' + (inst.version || it.version || '?') + ' · 已是最新';
         } else if (inst) {
           sub.textContent = '已装 v' + (inst.version || '?') + ' · 可更新 v' + (it.version || '?');
+          if (it.changelog) sub.textContent += ' · ' + String(it.changelog).slice(0, 40);
         } else {
           sub.textContent = 'v' + (it.version || '?') + ' · ' + fmtSize(it.size);
         }
@@ -382,6 +390,23 @@
     var arg = { url: it.url, hint: 'url:' + safeSource(it.url) };
     if (it.sha256) arg.sha256 = it.sha256;
     showPrecheck(it, arg);
+  }
+
+  /** 批量更新：只挑带 sha256 的官方市场条目，后台逐个下载校验安装 */
+  function updateAll() {
+    if (!host()) { toast('浏览器里预览不支持'); return; }
+    var ups = [];
+    for (var i = 0; i < marketApps.length; i++) {
+      var it = marketApps[i];
+      var inst = installedById(it.id);
+      if (inst && cmpVer(inst, it) < 0 && it.sha256 &&
+          /^https:\/\/gh-proxy\.org\/https:\/\/github\.com\//.test(it.url)) {
+        ups.push({ id: it.id, url: it.url, sha256: it.sha256 });
+      }
+    }
+    if (!ups.length) { toast('没有可批量更新的应用（缺少校验值）'); return; }
+    toast('正在更新 ' + ups.length + ' 个应用…');
+    host().batchUpdate(JSON.stringify(ups));
   }
 
   function fetchMarket(force) {
@@ -852,18 +877,50 @@
     showStorage();
   }
 
-  /** 查看某应用运行时实际访问过的外部域名 */
+  /** 查看并配置某应用的外联策略：观察域名 + 允许/白名单/断网 */
   function showNetlog(id, name) {
     var h = host();
     if (!h) { toast('浏览器里预览不支持'); return; }
-    var r = {};
-    try { r = JSON.parse(h.netlog(id) || '{}'); } catch (e) { }
-    var hosts = r.hosts || [];
-    if (!hosts.length) { toast('「' + (name || id) + '」还没有访问过外部域名'); return; }
-    var out = $('storageOut');
-    out.textContent = '「' + (name || id) + '」运行期外联域名（' + hosts.length + '）：\n  · ' + hosts.join('\n  · ');
-    out.hidden = false;
-    setMainView('about');
+    var log = {}, pol = {};
+    try { log = JSON.parse(h.netlog(id) || '{}'); } catch (e) { }
+    try { pol = JSON.parse(h.netpolicy(id) || '{}'); } catch (e) { }
+    var observed = log.hosts || [];
+    var mode = pol.mode || 'allow';
+    var allow = pol.hosts || [];
+    $('npTitle').textContent = '外联策略 · ' + (name || id);
+    $('npLead').textContent = '决定「' + (name || id) + '」能访问哪些外部域名。同源应用数据不受影响。';
+    $('npObserved').textContent = observed.length
+      ? '已观察到 ' + observed.length + ' 个外联域名：' + observed.slice(0, 20).join('、')
+      : '还没观察到外联域名。';
+    var radios = document.querySelectorAll('input[name="npmode"]');
+    for (var i = 0; i < radios.length; i++) radios[i].checked = (radios[i].value === mode);
+    $('npWl').value = allow.join('\n');
+    $('npWlWrap').style.display = mode === 'whitelist' ? '' : 'none';
+    for (var j = 0; j < radios.length; j++) {
+      radios[j].onchange = (function () {
+        $('npWlWrap').style.display = this.value === 'whitelist' ? '' : 'none';
+      });
+    }
+    $('npMask').className = 'mask on';
+    $('npSheet').className = 'scan-sheet on';
+    try { h.setOverlay(true); } catch (e) { }
+    $('npSave').onclick = function () {
+      var sm = '';
+      for (var k = 0; k < radios.length; k++) if (radios[k].checked) sm = radios[k].value;
+      var lines = $('npWl').value.split(/\r?\n/).map(function (s) { return s.trim(); })
+        .filter(function (s) { return !!s; });
+      var res = {};
+      try { res = JSON.parse(h.setNetpolicy(JSON.stringify({ app: id, mode: sm, hosts: lines })) || '{}'); } catch (e) { }
+      closeNetPolicy();
+      toast(res.ok ? '外联策略已保存' : ('保存失败：' + (res.msg || '未知错误')));
+    };
+    $('npCancel').onclick = closeNetPolicy;
+  }
+
+  function closeNetPolicy() {
+    $('npMask').className = 'mask';
+    $('npSheet').className = 'scan-sheet';
+    try { host().setOverlay(false); } catch (e) { }
   }
 
   // ---------- 交互绑定 ----------
@@ -874,6 +931,39 @@
 
     if ($('btnStorage')) $('btnStorage').addEventListener('click', showStorage, false);
     if ($('btnClearCache')) $('btnClearCache').addEventListener('click', clearCache, false);
+    if ($('btnDiag')) $('btnDiag').addEventListener('click', function () {
+      var r = {};
+      try { r = JSON.parse(host().diagnostics() || '{}'); } catch (e) { }
+      var out = $('storageOut');
+      var text = (r.text || '（暂无日志）') + '\n版本 ' + (r.version || '?') + ' · SDK ' + (r.sdk || '?');
+      out.textContent = '诊断报告（点「复制」可贴给开发者）：\n' + text;
+      out.hidden = false;
+      setMainView('about');
+      // 追加一个复制按钮（首次点击时创建）
+      var cp = $('btnCopyDiag');
+      if (!cp) {
+        cp = document.createElement('button');
+        cp.id = 'btnCopyDiag';
+        cp.className = 'go ghost';
+        cp.textContent = '复制诊断报告';
+        cp.onclick = function () {
+          try { host().copyText(text); toast('已复制到剪贴板'); } catch (e) { toast('复制失败'); }
+        };
+        out.parentNode.insertBefore(cp, out.nextSibling);
+      } else {
+        cp.onclick = function () {
+          try { host().copyText(text); toast('已复制到剪贴板'); } catch (e) { toast('复制失败'); }
+        };
+      }
+    }, false);
+    if ($('btnBackup')) $('btnBackup').addEventListener('click', function () {
+      var r = {};
+      try { r = JSON.parse(host().backup() || '{}'); } catch (e) { }
+      toast(r.msg || '备份已开始');
+    }, false);
+    if ($('btnRestore')) $('btnRestore').addEventListener('click', function () {
+      host().restore();
+    }, false);
 
     var mainTabs = document.querySelectorAll('.main-tab');
     for (var i = 0; i < mainTabs.length; i++) {
@@ -882,6 +972,7 @@
       })(mainTabs[i]);
     }
 
+    if ($('mktUpdateAll')) $('mktUpdateAll').addEventListener('click', updateAll, false);
     $('mktRefresh').addEventListener('click', function () {
       var btn = this;
       if (btn.className.indexOf('spin') >= 0) return;
@@ -1296,6 +1387,11 @@
       var arr = list || [];
       for (var i = 0; i < arr.length; i++) runningIds[arr[i].id] = { name: arr[i].name };
       render();
+    },
+    onBatchUpdate: function (r) {
+      toast((r && r.msg) || '批量更新完成');
+      load();
+      fetchMarket();
     },
     onSelfUpdate: function (r) {
       selfChecking = false;

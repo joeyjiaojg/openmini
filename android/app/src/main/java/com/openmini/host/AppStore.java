@@ -656,6 +656,85 @@ public class AppStore {
         }
     }
 
+    /**
+     * 把已装应用各自重新打成一个 zip，放进一个总备份包。
+     * 返回备份文件路径；恢复时逐个把子 zip 喂给 install() 即可，
+     * 这样扫描/确认/回滚/版本比较全部复用现有链路。
+     */
+    public File exportBackup() throws IOException {
+        File out = new File(ctx.getCacheDir(), "backup.zip");
+        File tmp = new File(ctx.getCacheDir(), "backup.tmp");
+        if (tmp.exists()) tmp.delete();
+        java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(
+                new FileOutputStream(tmp));
+        try {
+            JSONArray list = new JSONArray();
+            File[] kids = root.listFiles();
+            if (kids != null) {
+                for (File d : kids) {
+                    if (!d.isDirectory() || d.getName().startsWith(".") || !validId(d.getName())) continue;
+                    if (!new File(d, "manifest.json").isFile()) continue;
+                    list.put(d.getName() + ".zip");
+                    zos.putNextEntry(new java.util.zip.ZipEntry(d.getName() + ".zip"));
+                    writeZipOfDir(d, zos);
+                    zos.closeEntry();
+                }
+            }
+            // index.json 仅作说明，恢复逻辑实际遍历 *.zip，不依赖它
+            String idx;
+            try {
+                JSONObject o = new JSONObject();
+                o.put("v", 1);
+                o.put("apps", list);
+                o.put("at", System.currentTimeMillis());
+                idx = o.toString();
+            } catch (Exception ignored) {
+                idx = "{\"v\":1}";
+            }
+            zos.putNextEntry(new java.util.zip.ZipEntry("index.json"));
+            zos.write(idx.getBytes("UTF-8"));
+            zos.closeEntry();
+        } finally {
+            AppStore.closeQuietly(zos);
+        }
+        if (out.exists()) out.delete();
+        if (!tmp.renameTo(out)) throw new IOException("备份文件写入失败");
+        return out;
+    }
+
+    /** 把一个目录的文件（相对路径）写进已打开的 ZipOutputStream */
+    private static void writeZipOfDir(File dir, java.util.zip.ZipOutputStream zos) throws IOException {
+        java.util.Deque<File> stack = new java.util.ArrayDeque<File>();
+        stack.push(dir);
+        while (!stack.isEmpty()) {
+            File f = stack.pop();
+            if (f.isDirectory()) {
+                File[] kids = f.listFiles();
+                if (kids != null) for (File k : kids) stack.push(k);
+            } else if (f.isFile()) {
+                String rel = relOf(dir, f);
+                if (rel.length() == 0) continue;
+                zos.putNextEntry(new java.util.zip.ZipEntry(rel));
+                FileInputStream in = new FileInputStream(f);
+                try {
+                    byte[] buf = new byte[16384];
+                    int n;
+                    while ((n = in.read(buf)) > 0) zos.write(buf, 0, n);
+                } finally {
+                    AppStore.closeQuietly(in);
+                }
+                zos.closeEntry();
+            }
+        }
+    }
+
+    private static String relOf(File root, File f) {
+        String r = root.getAbsolutePath();
+        String p = f.getAbsolutePath();
+        if (p.startsWith(r)) return p.substring(r.length()).replace(File.separatorChar, '/').replaceFirst("^/", "");
+        return f.getName();
+    }
+
     static boolean deleteRec(File f) {
         if (f == null || !f.exists()) return false;
         if (f.isDirectory()) {

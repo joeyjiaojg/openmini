@@ -104,6 +104,14 @@ def main():
     host_errs, host_ver = check_host()
     errs += host_errs
     errs += check_pwa()
+    # SW 缓存版本必须随 SHELL 文件内容变化；复用 sw-version.py 的 --check
+    try:
+        import subprocess
+        r = subprocess.call([sys.executable, os.path.join(ROOT, 'tools', 'sw-version.py'), '--check'])
+        if r != 0:
+            errs.append('Service Worker 缓存版本过期（运行 python tools/sw-version.py 更新）')
+    except Exception as e:
+        errs.append('SW 版本检查失败：%s' % e)
     if args.apps and args.catalog:
         errs += check_apps(args.apps, args.catalog, args.readme)
     if args.tag and not re.match(r'^v\d+\.\d+\.\d+$', args.tag):
