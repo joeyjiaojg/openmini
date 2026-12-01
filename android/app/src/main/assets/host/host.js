@@ -86,7 +86,12 @@
     setLang: function (lang) { return call('setLang', lang); },
     installConfirm: function (t) { call('installConfirm', t); },
     installCancel: function (t) { call('installCancel', t); },
-    scanReport: function (id) { return call('scanReport', id); }
+    scanReport: function (id) { return call('scanReport', id); },
+    netlog: function (id) { return call('netlog', id); },
+    storage: function () { return call('storage'); },
+    clearCache: function () { return call('clearCache'); },
+    setSkipLowRisk: function (v) { call('setSkipLowRisk', !!v); },
+    getSkipLowRisk: function () { return call('getSkipLowRisk') === 'true'; }
   };
 
   // 按钮显示「点击后会切换到的语言」：当前英文显示「中」，当前中文显示「EN」。
@@ -326,17 +331,57 @@
     return n >= 1048576 ? (n / 1048576).toFixed(1) + 'MB' : Math.round(n / 1024) + 'KB';
   }
 
+  var pendingInstall = null;
+
+  function closePre() {
+    $('preMask').className = 'mask';
+    $('preSheet').className = 'pre-sheet';
+    if (host()) { try { host().setOverlay(false); } catch (e) { } }
+  }
+
+  /** 下载前预检：把来源、大小、更新时间、校验状态摆出来，确认后才下载 */
+  function showPrecheck(it, arg) {
+    pendingInstall = arg;
+    var info = $('preInfo');
+    info.textContent = '';
+    function row(k, v) {
+      var d = document.createElement('div');
+      d.className = 'pre-row';
+      var a = document.createElement('span'); a.className = 'pre-k'; a.textContent = k;
+      var b = document.createElement('span'); b.className = 'pre-v'; b.textContent = v;
+      d.appendChild(a); d.appendChild(b); info.appendChild(d);
+    }
+    row('应用', appDisplayName(it));
+    row('版本', 'v' + (it.version || '?'));
+    row('大小', it.size ? fmtSize(it.size) : '未知');
+    row('来源', safeSource(it.url));
+    if (it.updated || it.updatedAt) row('更新', String(it.updated || it.updatedAt).slice(0, 10));
+    if (arg.sha256) row('校验', '清单已提供 sha256（下载后自动核对）');
+    else row('校验', '清单未提供校验值');
+    $('preMask').className = 'mask on';
+    $('preSheet').className = 'pre-sheet on';
+    if (host()) { try { host().setOverlay(true); } catch (e) { } }
+  }
+
+  function safeSource(url) {
+    try {
+      var u = new URL(url);
+      var hostPart = u.hostname.replace(/^gh-proxy\.org$/, 'GitHub（经代理）');
+      // GitHub release 直链：显示仓库名更有意义
+      var m = u.pathname.match(/github\.com\/([^/]+\/[^/]+)/);
+      return m ? m[1] : hostPart;
+    } catch (e) { return '外部链接'; }
+  }
+
   function doInstallMarket(it) {
     var h = host();
     if (!h) { toast('浏览器里预览不支持'); return; }
     if (!/^https:\/\/gh-proxy\.org\/https:\/\/github\.com\//.test(it.url)) {
       toast('下载地址不合法'); return;
     }
-    openSheet();
-    $('prog').className = 'prog on';
-    $('progBar').style.width = '0%';
-    $('msg').textContent = '正在下载 ' + appDisplayName(it) + '…';
-    h.installUrl(it.url);
+    var arg = { url: it.url, hint: 'url:' + safeSource(it.url) };
+    if (it.sha256) arg.sha256 = it.sha256;
+    showPrecheck(it, arg);
   }
 
   function fetchMarket(force) {
@@ -635,6 +680,21 @@
         }, false);
         card.appendChild(sc);
 
+        /* 查看运行时外联域名：静态扫描说"包里写了什么"，这里说"实际连了谁" */
+        var netBtn = document.createElement('button');
+        netBtn.className = 'net-btn';
+        netBtn.textContent = '🌐';
+        netBtn.setAttribute('aria-label', '查看「' + (a.name || a.id) + '」的外联记录');
+        netBtn.title = '外联记录';
+        ['touchstart', 'touchend', 'mousedown', 'mouseup'].forEach(function (t) {
+          netBtn.addEventListener(t, scStop, false);
+        });
+        netBtn.addEventListener('click', function (e) {
+          e.stopPropagation();
+          showNetlog(a.id, a.name || a.id);
+        }, false);
+        card.appendChild(netBtn);
+
         /* 任务管理：运行中的应用带 ✕，用户点 ✕ 才真正关闭（音乐也会停） */
         if (runningIds[a.id]) {
           var x = document.createElement('button');
@@ -763,11 +823,57 @@
     }
   }
 
+  // ---------- 存储统计 / 外联日志 ----------
+
+  function showStorage() {
+    var h = host();
+    if (!h) { toast('浏览器里预览不支持'); return; }
+    var out = $('storageOut');
+    var raw = h.storage();
+    var r = {};
+    try { r = JSON.parse(raw || '{}'); } catch (e) { }
+    var lines = [];
+    lines.push('应用占用合计：' + fmtSizeB(r.appBytes || 0));
+    var list = r.apps || [];
+    list.forEach(function (a) {
+      lines.push('  · ' + (a.id || '?') + '：' + fmtSizeB(a.bytes || 0) + '（' + (a.files || 0) + ' 个文件）');
+    });
+    lines.push('音乐缓存：' + fmtSizeB(r.musicCacheBytes || 0));
+    out.textContent = lines.join('\n');
+    out.hidden = false;
+  }
+
+  function clearCache() {
+    var h = host();
+    if (!h) { toast('浏览器里预览不支持'); return; }
+    var r = {};
+    try { r = JSON.parse(h.clearCache() || '{}'); } catch (e) { }
+    toast(r.ok ? ('已清理 ' + (r.removed || 0) + ' 个缓存文件') : '清理失败');
+    showStorage();
+  }
+
+  /** 查看某应用运行时实际访问过的外部域名 */
+  function showNetlog(id, name) {
+    var h = host();
+    if (!h) { toast('浏览器里预览不支持'); return; }
+    var r = {};
+    try { r = JSON.parse(h.netlog(id) || '{}'); } catch (e) { }
+    var hosts = r.hosts || [];
+    if (!hosts.length) { toast('「' + (name || id) + '」还没有访问过外部域名'); return; }
+    var out = $('storageOut');
+    out.textContent = '「' + (name || id) + '」运行期外联域名（' + hosts.length + '）：\n  · ' + hosts.join('\n  · ');
+    out.hidden = false;
+    setMainView('about');
+  }
+
   // ---------- 交互绑定 ----------
 
   function bind() {
     var langBtn = $('langBtn');
     if (langBtn) langBtn.addEventListener('click', toggleLang, false);
+
+    if ($('btnStorage')) $('btnStorage').addEventListener('click', showStorage, false);
+    if ($('btnClearCache')) $('btnClearCache').addEventListener('click', clearCache, false);
 
     var mainTabs = document.querySelectorAll('.main-tab');
     for (var i = 0; i < mainTabs.length; i++) {
@@ -883,6 +989,21 @@
       }
     }, false);
 
+    $('preCancel').addEventListener('click', function () {
+      pendingInstall = null; closePre();
+    }, false);
+    $('preOk').addEventListener('click', function () {
+      var arg = pendingInstall;
+      pendingInstall = null; closePre();
+      if (!arg || !host()) return;
+      openSheet();
+      $('prog').className = 'prog on';
+      $('progBar').style.width = '0%';
+      $('msg').textContent = '正在下载…';
+      host().installUrl(JSON.stringify(arg));
+    }, false);
+    $('preMask').addEventListener('click', function () { pendingInstall = null; closePre(); }, false);
+
     $('dlgNo').addEventListener('click', function () {
       pendingDelete = null;
       $('dlg').className = 'dlg';
@@ -920,11 +1041,20 @@
     if (level === 'medium') return '需注意';
     return '低风险';
   }
+  function lvShort(level) {
+    return level === 'high' ? '高' : (level === 'medium' ? '中' : '低');
+  }
+  function fmtSizeB(n) {
+    n = Number(n) || 0;
+    return n >= 1048576 ? (n / 1048576).toFixed(1) + ' MB'
+      : (n >= 1024 ? Math.round(n / 1024) + ' KB' : n + ' B');
+  }
 
   /** 渲染扫描报告（安装确认 / 已装应用回看共用） */
   function renderScan(report, title, onConfirm, onCancel) {
     var scan = report.scan || {};
     var level = scan.level || 'low';
+    var zh = window.OM_LANG === 'zh';
     var lead = $('scanLead');
     lead.textContent = '';
     var b = document.createElement('b');
@@ -934,6 +1064,63 @@
       ' · 评分 ' + (scan.score || 0) + '/100 · 扫描 ' + (scan.filesScanned || 0) + ' 个文本文件'));
     var titleEl = $('scanSheet').querySelector('h2');
     titleEl.textContent = title || '安全扫描结果';
+
+    // 来源信任分级
+    var trust = $('scanTrust');
+    trust.textContent = '';
+    if (scan.trust) {
+      var trusted = !!scan.trusted;
+      var tag = document.createElement('span');
+      tag.className = 'trust-tag ' + (trusted ? 'ok' : 'warn');
+      tag.textContent = trusted ? '来源可信' : '来源需谨慎';
+      trust.appendChild(tag);
+      var srcName = { builtin: '内置', vault: '私有市场', market: '公开市场', external: '外部/本地文件' }[scan.trust] || scan.trust;
+      trust.appendChild(document.createTextNode(' · ' + srcName));
+    }
+
+    // 升级变更说明
+    var changes = $('scanChanges');
+    changes.textContent = '';
+    if (report.changes && report.changes.upgrade) {
+      var c = report.changes;
+      var d = Number(c.deltaBytes) || 0;
+      changes.textContent = '本次更新：v' + (c.fromVersion || '?') + ' → v' + (c.toVersion || '?') +
+        ' · 体积 ' + (d >= 0 ? '+' : '−') + fmtSizeB(Math.abs(d));
+      changes.className = 'scan-changes on';
+    } else {
+      changes.className = 'scan-changes';
+    }
+
+    // 能力清单：声明的 + 检测到的（按类别聚合）
+    var caps = $('scanCaps');
+    caps.textContent = '';
+    var capData = scan.caps || {};
+    var detected = capData.detected || [];
+    var declared = capData.declared || [];
+    if (detected.length || declared.length) {
+      var h = document.createElement('div');
+      h.className = 'scan-caps-h';
+      h.textContent = '能力清单（声明 + 检测到）';
+      caps.appendChild(h);
+      var grid = document.createElement('div');
+      grid.className = 'scan-caps-grid';
+      var seen = {};
+      function addCap(cap, isDeclared) {
+        var key = cap.code;
+        if (!key || seen[key]) return;
+        seen[key] = 1;
+        var chip = document.createElement('span');
+        chip.className = 'cap-chip ' + (cap.level || 'low') + (isDeclared ? ' declared' : '');
+        var label = zh ? (cap.zh || cap.en) : (cap.en || cap.zh);
+        var cnt = Number(cap.count) || 1;
+        chip.textContent = (isDeclared ? '声明·' : '') + (label || cap.code) + (cnt > 1 ? ' ×' + cnt : '');
+        if (cap.detail) chip.title = cap.detail;
+        grid.appendChild(chip);
+      }
+      declared.forEach(function (c) { addCap(c, true); });
+      detected.forEach(function (c) { addCap(c, false); });
+      caps.appendChild(grid);
+    }
 
     var hosts = $('scanHosts');
     hosts.textContent = '';
@@ -953,15 +1140,16 @@
     }
     for (var i = 0; i < fs.length && i < 40; i++) {
       var f = fs[i];
+      var fLevel = f.level || level; // 每条用自己的等级，不再用全局等级一刀切
       var row = document.createElement('div');
       row.className = 'scan-row';
       var t = document.createElement('div');
       t.className = 'scan-row-t';
       var lv = document.createElement('span');
-      lv.className = 'lv ' + level;
-      lv.textContent = level === 'high' ? '高' : (level === 'medium' ? '中' : '低');
+      lv.className = 'lv ' + fLevel;
+      lv.textContent = lvShort(fLevel);
       t.appendChild(lv);
-      t.appendChild(document.createTextNode((window.OM_LANG === 'zh' ? (f.zh || f.en) : (f.en || f.zh)) || f.code));
+      t.appendChild(document.createTextNode((zh ? (f.zh || f.en) : (f.en || f.zh)) || f.code));
       row.appendChild(t);
       var ff = document.createElement('div');
       ff.className = 'scan-row-f';
@@ -970,8 +1158,20 @@
       list.appendChild(row);
     }
 
+    // 「低风险不再提示」只在安装确认（有 onConfirm）且低风险时显示
+    var skipWrap = $('scanSkipWrap');
+    if (onConfirm && level === 'low' && host()) {
+      skipWrap.style.display = '';
+      $('scanSkip').checked = api.getSkipLowRisk();
+    } else {
+      skipWrap.style.display = 'none';
+    }
+
     var okBtn = $('scanOk'), noBtn = $('scanCancel');
-    okBtn.onclick = onConfirm || function () { closeScan(); };
+    okBtn.onclick = function () {
+      if (onConfirm && level === 'low' && $('scanSkip').checked && host()) api.setSkipLowRisk(true);
+      onConfirm ? onConfirm() : closeScan();
+    };
     noBtn.onclick = onCancel || function () { closeScan(); };
     okBtn.textContent = onConfirm ? '仍然安装' : '知道了';
     okBtn.className = onConfirm ? 'go danger' : 'go';

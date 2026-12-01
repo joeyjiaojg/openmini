@@ -625,3 +625,56 @@ html[lang="zh-CN"] #aboutZh { display: block; }
 .scan-btns { display: flex; gap: 10px; margin-top: 12px; }
 .scan-btns .primary { flex: 1; }
 .primary.ghost { background: transparent; }
+
+/* 扫描报告 v2：信任分级 / 变更 / 能力清单 / 等级标签 */
+.scan-extra { margin-top: 6px; font-size: 11px; color: var(--dim); }
+.trust-tag { display: inline-block; font-size: 10px; padding: 1px 7px; border-radius: 6px; margin-right: 4px; }
+.trust-tag.ok { background: rgba(120, 150, 110, 0.2); color: #B7CBA8; }
+.trust-tag.warn { background: rgba(201, 161, 90, 0.22); color: var(--gold-2); }
+.scan-changes { margin-top: 4px; color: var(--gold); }
+.scan-caps { margin-bottom: 8px; }
+.scan-caps-h { font-size: 11px; color: var(--dim); margin-bottom: 6px; }
+.scan-caps-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+.cap-chip {
+  font-size: 10px; padding: 3px 8px; border-radius: 8px;
+  border: 1px solid var(--line); color: var(--gold);
+}
+.cap-chip.high { border-color: rgba(196, 74, 60, 0.5); color: #F0A9A0; }
+.cap-chip.medium { border-color: rgba(201, 161, 90, 0.5); color: var(--gold-2); }
+.cap-chip.low { border-color: rgba(120, 150, 110, 0.35); color: #B7CBA8; }
+.cap-chip.declared { border-style: dashed; opacity: 0.85; }
+.scan-row-t .lv { font-size: 10px; padding: 1px 5px; border-radius: 5px; margin-right: 6px; }
+.lv.high { background: rgba(196, 74, 60, 0.25); color: #F0A9A0; }
+.lv.medium { background: rgba(201, 161, 90, 0.22); color: var(--gold-2); }
+.lv.low { background: rgba(120, 150, 110, 0.2); color: #B7CBA8; }
+.scan-skip { display: flex; align-items: center; gap: 7px; font-size: 11px; color: var(--dim); margin: 4px 0 0; cursor: pointer; }
+.scan-skip[hidden] { display: none; }
+.scan-skip input { accent-color: var(--gold); }
+
+/* 关于页：存储统计 */
+.about-tools { margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line); }
+.about-tools h3 { font-size: 14px; color: var(--gold); margin: 0 0 12px; }
+.about-tools .primary { width: 100%; }
+.storage-out {
+  white-space: pre-wrap; word-break: break-all; font-size: 11px; line-height: 1.7;
+  color: var(--gold); background: rgba(0, 0, 0, 0.25); border: 1px solid var(--line);
+  border-radius: 10px; padding: 10px 12px; margin: 10px 0 0; max-height: 40vh; overflow-y: auto;
+}
+
+/* 卡片：外联记录按钮 */
+.card-net {
+  position: absolute;
+  top: -7px;
+  right: 20px;
+  width: 22px;
+  height: 22px;
+  font-size: 12px;
+  line-height: 1;
+  color: var(--gold);
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  cursor: pointer;
+  opacity: 0.55;
+}
+.card:hover .card-net, .card:focus-within .card-net { opacity: 1; }

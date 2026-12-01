@@ -134,6 +134,12 @@
       <p>Every package installed from an external source gets a static check before install (dynamic code, outbound endpoints, credential inputs, permission APIs). Long-press any app card under "Installed Apps" to see its source, SHA-256 and scan report. Scanning only reads files; it never executes package code.</p>
       <p class="about-links">Repository: github.com/joeyjiaojg/openmini<br>Version: <span id="aboutVerEn">—</span></p>
     </div>
+    <div class="about-tools">
+      <h3>存储与隐私（Storage &amp; privacy）</h3>
+      <button id="btnStorage" class="go ghost" type="button">查看存储占用</button>
+      <button id="btnClearCache" class="go ghost" type="button">清理音乐缓存</button>
+      <pre id="storageOut" class="storage-out" hidden></pre>
+    </div>
   </div>
 
   <section id="updater" class="upd">
@@ -202,12 +208,29 @@
   <div class="grab"></div>
   <h2>安全扫描结果</h2>
   <p class="scan-lead" id="scanLead"></p>
+  <div class="scan-trust" id="scanTrust"></div>
+  <div class="scan-changes" id="scanChanges"></div>
+  <div class="scan-caps" id="scanCaps"></div>
   <div class="scan-hosts" id="scanHosts"></div>
   <div class="scan-list" id="scanList"></div>
   <p class="scan-note">这只是静态检查，不能代替杀毒软件。看不懂的代码请不要安装；不信任的来源请直接取消。</p>
+  <label class="scan-skip" id="scanSkipWrap"><input type="checkbox" id="scanSkip"> 低风险应用以后不再提示</label>
   <div class="scan-btns">
     <button id="scanCancel" class="go ghost">取消安装</button>
     <button id="scanOk" class="go danger">仍然安装</button>
+  </div>
+</div>
+
+<!-- 安装前预检：下载前先告知来源/大小/更新时间 -->
+<div id="preMask" class="mask"></div>
+<div id="preSheet" class="pre-sheet">
+  <div class="grab"></div>
+  <h2>安装前确认</h2>
+  <div class="pre-info" id="preInfo"></div>
+  <p class="scan-note">先看清来源和大小再下载。下载完成后还会做一次静态扫描和完整性校验。</p>
+  <div class="scan-btns">
+    <button id="preCancel" class="go ghost">取消</button>
+    <button id="preOk" class="go">下载并安装</button>
   </div>
 </div>
 

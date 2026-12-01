@@ -50,6 +50,16 @@
     return MIME[String(path).slice(i + 1).toLowerCase()] || 'application/octet-stream';
   }
 
+  /** 计算 ArrayBuffer 的 sha256（市场清单下发校验值时用） */
+  function sha256Hex(buffer) {
+    if (!window.crypto || !crypto.subtle) return Promise.resolve('');
+    return crypto.subtle.digest('SHA-256', buffer).then(function (d) {
+      var v = new Uint8Array(d), s = '';
+      for (var i = 0; i < v.length; i++) s += ('0' + v[i].toString(16)).slice(-2);
+      return s;
+    }).catch(function () { return ''; });
+  }
+
   /* ---------------- 小工具 ---------------- */
 
   function $(sel) { return document.querySelector(sel); }
@@ -170,13 +180,33 @@
   }
 
   // 注入到应用页面的 shim.js 会同步调用这两个方法
+  /* 运行时外联日志：每个应用实际访问过的域名 */
+  var netLog = {};
+  function netLogAdd(id, host) {
+    if (!id || !host) return;
+    if (!netLog[id]) netLog[id] = [];
+    if (netLog[id].length >= 80) return;
+    if (netLog[id].indexOf(host) < 0) netLog[id].push(host);
+  }
   window.__om = {
     version: '1.0.0',
     store: function (id) {
       if (!mem[id]) mem[id] = {};
       return mem[id];
     },
-    save: function (id) { saveSoon(id); }
+    save: function (id) { saveSoon(id); },
+    netlog: function (id, host) { netLogAdd(id, host); },
+    netlogGet: function (id) { return (netLog[id] || []).slice(); },
+    storage: function () {
+      var out = { apps: [], appBytes: 0, musicCacheBytes: 0 };
+      try {
+        state.apps.forEach(function (a) {
+          out.apps.push({ id: a.id, bytes: a.bytes || 0, files: a.files || 0 });
+          out.appBytes += a.bytes || 0;
+        });
+      } catch (e) { }
+      return out;
+    }
   };
 
   /* ---------------- 状态 ---------------- */
@@ -225,23 +255,91 @@
 
   /* ---------------- 安装 ---------------- */
 
-  /** 扫描结果确认：低风险直接放行；中高风险弹报告等用户决定 */
-  function askScan(scan, id) {
-    if (!scan || scan.level === 'low') return Promise.resolve(true);
+  var SKIP_LOW_KEY = 'om_skip_lowrisk_confirm';
+  function skipLowRisk() { try { return localStorage.getItem(SKIP_LOW_KEY) === '1'; } catch (e) { return false; } }
+  function setSkipLowRisk(v) { try { if (v) localStorage.setItem(SKIP_LOW_KEY, '1'); else localStorage.removeItem(SKIP_LOW_KEY); } catch (e) { } }
+  function lvShort(level) { return level === 'high' ? '高' : (level === 'medium' ? '中' : '低'); }
+
+  /**
+   * 扫描结果确认：非可信来源一律先给用户看报告（与 Android 宿主一致）。
+   * 中高风险必弹；低风险默认也弹一次，除非用户勾了「低风险不再提示」。
+   */
+  function askScan(scan, id, opts) {
+    opts = opts || {};
+    var level = (scan && scan.level) || 'low';
+    if (!scan) return Promise.resolve(true);
+    var trusted = !!scan.trusted;
+    var need = !trusted && (level === 'high' || level === 'medium' ||
+      (level === 'low' && !skipLowRisk()));
+    if (!need) return Promise.resolve(true);
     return new Promise(function (resolve) {
+      var zh = window.OM_LANG === 'zh';
       var sheet = $('#scanSheet');
       var lead = $('#scanLead');
       var list = $('#scanList');
       var hosts = $('#scanHosts');
-      var lv = scan.level === 'high' ? '高风险' : '需注意';
+      var lv = level === 'high' ? '高风险' : (level === 'medium' ? '需注意' : '低风险');
       lead.textContent = '';
       var b = document.createElement('b');
       b.textContent = lv;
       lead.appendChild(b);
       lead.appendChild(document.createTextNode(' · 评分 ' + (scan.score || 0) + '/100 · ' + (id || '')));
+
+      // 信任分级 + 变更说明
+      var extra = document.createElement('div');
+      extra.className = 'scan-extra';
+      if (scan.trust) {
+        var tag = document.createElement('span');
+        tag.className = 'trust-tag ' + (trusted ? 'ok' : 'warn');
+        tag.textContent = trusted ? '来源可信' : '来源需谨慎';
+        extra.appendChild(tag);
+        var srcName = { builtin: '内置', vault: '私有市场', market: '公开市场', external: '外部/本地文件' }[scan.trust] || scan.trust;
+        extra.appendChild(document.createTextNode(' · ' + srcName));
+      }
+      if (opts.changes && opts.changes.upgrade) {
+        var c = opts.changes;
+        var d = Number(c.deltaBytes) || 0;
+        var ch = document.createElement('div');
+        ch.className = 'scan-changes';
+        ch.textContent = '本次更新：v' + (c.fromVersion || '?') + ' → v' + (c.toVersion || '?') +
+          ' · 体积 ' + (d >= 0 ? '+' : '−') + Math.round(Math.abs(d) / 1024) + ' KB';
+        extra.appendChild(ch);
+      }
+      lead.appendChild(extra);
+
       hosts.textContent = (scan.hosts && scan.hosts.length)
         ? '外联域名：' + scan.hosts.slice(0, 12).join('、') : '';
+
+      // 能力清单：声明 + 检测
+      var caps = scan.caps || {};
+      var capWrap = document.createElement('div');
+      capWrap.className = 'scan-caps';
+      var declared = caps.declared || [], detected = caps.detected || [];
+      if (declared.length || detected.length) {
+        var h = document.createElement('div');
+        h.className = 'scan-caps-h';
+        h.textContent = '能力清单（声明 + 检测到）';
+        capWrap.appendChild(h);
+        var grid = document.createElement('div');
+        grid.className = 'scan-caps-grid';
+        var seen = {};
+        function addCap(cap, isDeclared) {
+          if (!cap.code || seen[cap.code]) return;
+          seen[cap.code] = 1;
+          var chip = document.createElement('span');
+          chip.className = 'cap-chip ' + (cap.level || 'low') + (isDeclared ? ' declared' : '');
+          var label = zh ? (cap.zh || cap.en) : (cap.en || cap.zh);
+          var cnt = Number(cap.count) || 1;
+          chip.textContent = (isDeclared ? '声明·' : '') + (label || cap.code) + (cnt > 1 ? ' ×' + cnt : '');
+          grid.appendChild(chip);
+        }
+        declared.forEach(function (c) { addCap(c, true); });
+        detected.forEach(function (c) { addCap(c, false); });
+        capWrap.appendChild(grid);
+      }
       list.textContent = '';
+      list.appendChild(capWrap);
+
       var fs = scan.findings || [];
       if (!fs.length) {
         var none = document.createElement('div');
@@ -251,18 +349,28 @@
       }
       for (var i = 0; i < fs.length && i < 40; i++) {
         var f = fs[i];
+        var fLevel = f.level || level; // 每条用自己的等级
         var row = document.createElement('div');
         row.className = 'scan-row';
         var t = document.createElement('div');
         t.className = 'scan-row-t';
         var tag = document.createElement('b');
-        tag.textContent = scan.level === 'high' ? '[高] ' : '[中] ';
+        tag.className = 'lv ' + fLevel;
+        tag.textContent = '[' + lvShort(fLevel) + '] ';
         t.appendChild(tag);
-        t.appendChild(document.createTextNode(window.OM_LANG === 'zh' ? (f.zh || f.en) : (f.en || f.zh)));
+        t.appendChild(document.createTextNode(zh ? (f.zh || f.en) : (f.en || f.zh)));
         row.appendChild(t);
         list.appendChild(row);
       }
+
+      // 低风险时显示「不再提示」开关
+      var skipWrap = $('#scanSkipWrap');
+      if (skipWrap) {
+        skipWrap.hidden = !(level === 'low');
+        if (level === 'low') $('#scanSkip').checked = skipLowRisk();
+      }
       function done(ok) {
+        if (ok && level === 'low' && $('#scanSkip') && $('#scanSkip').checked) setSkipLowRisk(true);
         sheet.hidden = true;
         document.body.classList.remove('sheet-open');
         $('#scanOk').onclick = null;
@@ -278,9 +386,20 @@
     });
   }
 
-  function installZipBuffer(buffer, label) {
-    var entries;
-    return OMZip.read(buffer).then(function (list) {
+  /**
+   * 安装 zip 包。opts: { sha256, source, trust, trusted, changes }
+   * sha256 非空时先核对整包，不一致直接拒绝；升级时先备份旧文件，失败自动回滚。
+   */
+  function installZipBuffer(buffer, label, opts) {
+    opts = opts || {};
+    var entries, meta, backup = null, backupMeta = null;
+    return (opts.sha256 ? sha256Hex(buffer).then(function (got) {
+      if (got && String(opts.sha256).toLowerCase() !== got) {
+        throw new Error('校验失败：下载内容与清单不一致（sha256 不匹配），已拒绝安装');
+      }
+      return buffer;
+    }) : Promise.resolve(buffer)).then(function (buf) {
+    return OMZip.read(buf).then(function (list) {
       entries = list;
       var map = {};
       entries.forEach(function (e) { map[e.path] = e.bytes; });
@@ -300,7 +419,7 @@
       var entry = String(man.entry || 'index.html').replace(/^\/+/, '');
       if (!map[entry]) throw new Error('入口文件不存在：' + entry);
 
-      var meta = {
+      meta = {
         id: id,
         name: String(man.name || id),
         version: String(man.version || ''),
@@ -312,6 +431,8 @@
         iconBlob: null,
         bytes: buffer.byteLength,
         files: entries.length,
+        sha256: opts.sha256 || '',
+        source: opts.source || label || '',
         installedAt: Date.now(),
         updatedAt: Date.now()
       };
@@ -321,12 +442,38 @@
         meta.iconBlob = new Blob([map[iconPath]], { type: mimeOf(iconPath) });
       }
 
-      // 安装前静态扫描：只读文本资源，不执行包内代码。
-      var scan = window.OmScan ? window.OmScan.scan(entries) : { level: 'low', findings: [], hosts: [] };
-      meta.scan = scan;
-      return askScan(scan, id).then(function (allowed) {
+      // 升级变更说明（版本/体积）
+      var changes = { upgrade: false };
+      return dbGet('apps', id).then(function (oldMeta) {
+        if (oldMeta) {
+          changes = {
+            upgrade: true,
+            fromVersion: oldMeta.version || '',
+            toVersion: meta.version || '',
+            fromBytes: oldMeta.bytes || 0,
+            toBytes: meta.bytes || 0,
+            deltaBytes: (meta.bytes || 0) - (oldMeta.bytes || 0)
+          };
+        }
+        // 安装前静态扫描：只读文本资源，不执行包内代码。
+        var scan = window.OmScan ? window.OmScan.scan(entries, {
+          trust: opts.trust || (opts.source ? 'market' : 'external'),
+          trusted: !!opts.trusted,
+          manifest: man
+        }) : { level: 'low', findings: [], hosts: [], caps: {}, trust: 'external', trusted: false };
+        meta.scan = scan;
+        meta.changes = changes;
+        return askScan(scan, id, { changes: changes });
+      }).then(function (allowed) {
         if (!allowed) throw new Error('已取消安装（安全扫描）');
-        return dbDeleteFiles(id).then(function () {
+        // 备份旧文件用于失败回滚
+        return dbAll('files').then(function (all) {
+          backup = all.filter(function (f) { return f.id === id; });
+          return dbGet('apps', id);
+        }).then(function (oldMeta) {
+          backupMeta = oldMeta || null;
+          return dbDeleteFiles(id);
+        }).then(function () {
           return entries.reduce(function (p, e) {
             return p.then(function () {
               return dbPut('files', {
@@ -344,7 +491,20 @@
       }).then(function () {
         if (iconUrls[id]) { URL.revokeObjectURL(iconUrls[id]); delete iconUrls[id]; }
         return meta;
+      }).catch(function (err) {
+        // 失败回滚：恢复旧文件与旧 meta
+        return dbDeleteFiles(id).then(function () {
+          return (backup || []).reduce(function (p, f) {
+            return p.then(function () { return dbPut('files', f); });
+          }, Promise.resolve());
+        }).then(function () {
+          if (backupMeta) return dbPut('apps', backupMeta);
+          return dbDel('apps', id);
+        }).then(function () {
+          throw err;
+        }, function () { throw err; });
       });
+    });
     });
   }
 
@@ -469,8 +629,9 @@
       .then(function () { state.busy = false; });
   }
 
-  function installFromUrl(url) {
+  function installFromUrl(url, opts) {
     if (state.busy) return Promise.resolve();
+    opts = opts || {};
     var targets;
     try { targets = normalizeUrl(url); } catch (e) { toast(e.message); return Promise.resolve(); }
     state.busy = true;
@@ -478,7 +639,7 @@
     return fetchZip(targets, function (r) { setProgress('正在下载… ' + Math.round(r * 100) + '%', r * 0.8); })
       .then(function (buf) {
         setProgress('正在解压…', 0.85);
-        return installZipBuffer(buf, String(url));
+        return installZipBuffer(buf, String(url), opts);
       })
       .then(function (meta) {
         return refreshApps().then(function () { return meta; });
@@ -536,6 +697,24 @@
         confirmDelete(app);
       });
       card.appendChild(del);
+
+      // 查看运行时外联域名
+      var netBtn = el('button', 'card-net', '🌐');
+      netBtn.type = 'button';
+      netBtn.title = '外联记录';
+      netBtn.setAttribute('aria-label', '查看 ' + app.name + ' 的外联记录');
+      netBtn.addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        var hosts = window.__om.netlogGet(app.id);
+        if (!hosts.length) { toast('「' + app.name + '」还没有访问过外部域名'); return; }
+        setTab('about');
+        var out = $('#storageOut');
+        if (out) {
+          out.textContent = '「' + app.name + '」运行期外联域名（' + hosts.length + '）：\n  · ' + hosts.join('\n  · ');
+          out.hidden = false;
+        }
+      });
+      card.appendChild(netBtn);
 
       function open() { openApp(app); }
       card.addEventListener('click', open);
@@ -742,6 +921,8 @@
           version: String(a.version || ''),
           versionCode: Number(a.versionCode || 0),
           size: asset ? (asset.size || 0) : 0,
+          sha256: String(a.sha256 || ''),
+          updated: String(a.updated || a.updatedAt || ''),
           url: './packages/' + file
         };
       });
@@ -890,7 +1071,12 @@
       }
       btn.addEventListener('click', function () {
         if (btn.disabled) return;
-        installFromUrl(item.url);
+        installFromUrl(item.url, {
+          sha256: item.sha256 || '',
+          source: 'market:' + (item.id || ''),
+          trust: 'market',
+          trusted: false
+        });
       });
       row.appendChild(btn);
       list.appendChild(row);
@@ -1013,6 +1199,8 @@
       langBtn.title = zh ? 'Switch to English' : '切换到中文';
       langBtn.setAttribute('aria-label', langBtn.title);
     }
+    if ($('#btnStorage')) $('#btnStorage').addEventListener('click', showStoragePWA);
+
     if (langBtn) langBtn.addEventListener('click', function () {
       var next = window.OM_LANG === 'zh' ? 'en' : 'zh';
       if (window.omSetLang) window.omSetLang(next);
@@ -1190,6 +1378,18 @@
       .catch(function (e) {
         toast('初始化失败：' + e.message);
       });
+  }
+
+  /** 查看存储占用（Web 版无音乐缓存文件，显示为 0） */
+  function showStoragePWA() {
+    var r = window.__om.storage();
+    var lines = ['应用占用合计：' + Math.round((r.appBytes || 0) / 1024) + ' KB'];
+    (r.apps || []).forEach(function (a) {
+      lines.push('  · ' + a.id + '：' + Math.round((a.bytes || 0) / 1024) + ' KB（' + (a.files || 0) + ' 个文件）');
+    });
+    lines.push('音乐缓存：0 KB（Web 版不落地缓存文件）');
+    var out = $('#storageOut');
+    if (out) { out.textContent = lines.join('\n'); out.hidden = false; }
   }
 
   // 调试 / 自动化测试入口

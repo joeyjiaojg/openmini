@@ -134,6 +134,36 @@
   override('localStorage', ls);
   override('sessionStorage', ss);
 
+  // 运行时外联日志：包裹 fetch / XHR，把访问的域名上报给宿主（只记录，不拦截）
+  function recordHost(url) {
+    if (!bridge || typeof bridge.netlog !== 'function') return;
+    try {
+      var u = new URL(String(url), location.href);
+      if (u.host === location.host) return; // 同源（含 __om__/proxy）不算外联
+      var proxy = String(url).match(/[?&]u=([^&]+)/);
+      if (proxy) {
+        try { bridge.netlog(id, new URL(decodeURIComponent(proxy[1])).host); return; } catch (e) { }
+      }
+      bridge.netlog(id, u.host);
+    } catch (e) { }
+  }
+  try {
+    if (typeof window.fetch === 'function') {
+      var origFetch = window.fetch;
+      override('fetch', function (input, init) {
+        try { recordHost(typeof input === 'string' ? input : (input && input.url)); } catch (e) { }
+        return origFetch.apply(this, arguments);
+      });
+    }
+    if (window.XMLHttpRequest && window.XMLHttpRequest.prototype) {
+      var origOpen = window.XMLHttpRequest.prototype.open;
+      window.XMLHttpRequest.prototype.open = function (method, url) {
+        try { recordHost(url); } catch (e) { }
+        return origOpen.apply(this, arguments);
+      };
+    }
+  } catch (e) { /* 钩子失败不影响应用 */ }
+
   // 标记一下，方便应用/调试识别运行环境
   try {
     window.__OPENMINI__ = { id: id, web: true, version: '1.0.0' };

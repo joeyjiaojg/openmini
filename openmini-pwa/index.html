@@ -116,6 +116,11 @@
         <p>Saves live in your own browser; the author does not collect your usage data. Clearing browser data or uninstalling the browser can permanently delete saves — back them up yourself. Released under the MIT License; the full legal text is in the repository's DISCLAIMER.md. By using this software you confirm you have read and accepted the above terms; if you do not, please do not use it.</p>
         <p class="about-links">Repository: github.com/joeyjiaojg/openmini</p>
       </div>
+      <div class="about-tools">
+        <h3>存储与隐私（Storage &amp; privacy）</h3>
+        <button id="btnStorage" class="primary ghost" type="button">查看存储占用</button>
+        <pre id="storageOut" class="storage-out" hidden></pre>
+      </div>
     </section>
   </main>
 
@@ -193,6 +198,7 @@
     <div id="scanHosts" class="scan-hosts"></div>
     <div id="scanList" class="scan-list"></div>
     <p class="pane-tip">这只是静态检查，不能代替杀毒软件。看不懂的代码请不要安装。</p>
+    <label class="scan-skip" id="scanSkipWrap" hidden><input type="checkbox" id="scanSkip"> 低风险应用以后不再提示</label>
     <div class="scan-btns">
       <button id="scanCancel" class="primary ghost" type="button">取消安装</button>
       <button id="scanOk" class="primary" type="button">仍然安装</button>

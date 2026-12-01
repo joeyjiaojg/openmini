@@ -32,6 +32,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
+      # 发布前版本自检：宿主 build.gradle / PWA manifest / tag 必须自洽
+      - name: Check version consistency
+        run: |
+          TAG="${GITHUB_REF_NAME:-}"
+          case "$TAG" in
+            v*) python3 tools/check-versions.py --tag "$TAG" ;;
+            *)  python3 tools/check-versions.py ;;
+          esac
+
       - uses: actions/setup-java@v4
         with:
           distribution: temurin

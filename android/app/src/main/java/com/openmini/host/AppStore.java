@@ -102,6 +102,8 @@ public class AppStore {
         /** 扫描发现风险：包暂存在 stage，等用户确认/取消 */
         public boolean needConfirm;
         public JSONObject scan;
+        /** 升级时的变更说明（版本/体积/文件增减） */
+        public JSONObject changes;
         public String token;
 
         public String toJson() {
@@ -110,6 +112,7 @@ public class AppStore {
                 o.put("ok", ok);
                 o.put("msg", msg == null ? "" : msg);
                 if (app != null) o.put("app", app);
+                if (changes != null) o.put("changes", changes);
                 if (needConfirm) {
                     o.put("needConfirm", true);
                     o.put("token", token == null ? "" : token);
@@ -125,10 +128,12 @@ public class AppStore {
     /** 等待用户确认的安装：token -> stage 目录 + 元数据 */
     private final java.util.HashMap<String, JSONObject> pending = new java.util.HashMap<String, JSONObject>();
 
-    private Result askConfirm(File stage, File src, JSONObject m, String sha, String hint, JSONObject scan) {
+    private Result askConfirm(File stage, File src, JSONObject m, String sha, String hint,
+                              JSONObject scan, JSONObject changes) {
         Result r = new Result();
         r.needConfirm = true;
         r.scan = scan;
+        r.changes = changes;
         r.token = "p" + System.nanoTime() + (int) (Math.random() * 1000);
         JSONObject p = new JSONObject();
         try {
@@ -138,6 +143,7 @@ public class AppStore {
             p.put("sha", sha);
             p.put("hint", hint == null ? "" : hint);
             p.put("at", System.currentTimeMillis());
+            if (changes != null) p.put("changes", changes);
         } catch (Exception ignored) { }
         synchronized (pending) { pending.put(r.token, p); }
         r.msg = "scan_risk";
@@ -156,8 +162,9 @@ public class AppStore {
             String hint = p.optString("hint", "");
             File src = new File(p.optString("src", ""));
             if (!new File(src, "manifest.json").isFile()) return fail("暂存文件丢失，请重新安装");
-            JSONObject scan = PkgScanner.scan(src);
-            return commitStage(stage, src, m, sha, hint, scan);
+            JSONObject scan = PkgScanner.scan(src, hint);
+            JSONObject changes = p.has("changes") ? p.optJSONObject("changes") : null;
+            return commitStage(stage, src, m, sha, hint, scan, changes);
         } catch (Exception e) {
             deleteRec(stage);
             return fail("安装失败: " + e.getClass().getSimpleName());
@@ -193,7 +200,13 @@ public class AppStore {
     }
 
     /** 从 zip 流安装或升级一个包 */
-    public Result install(InputStream in, String hint) {
+    public Result install(InputStream in, String hint) { return install(in, hint, null); }
+
+    /**
+     * 从 zip 流安装或升级一个包。
+     * expectedSha 非空时先校验整包 sha256（市场清单下发），不一致直接拒绝，避免下载被篡改。
+     */
+    public Result install(InputStream in, String hint, String expectedSha) {
         File stage = new File(stageRoot, "s" + System.nanoTime());
         try {
             deleteRec(stage);
@@ -202,6 +215,11 @@ public class AppStore {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
             unzip(new DigestInputStream(in, md), stage);
             String sha = hex(md.digest());
+            if (expectedSha != null && expectedSha.length() > 0
+                    && !expectedSha.trim().equalsIgnoreCase(sha)) {
+                deleteRec(stage);
+                return fail("校验失败：下载内容与清单不一致（sha256 不匹配），已拒绝安装");
+            }
 
             File src = stage;
             if (!new File(src, "manifest.json").isFile()) {
@@ -227,7 +245,6 @@ public class AppStore {
             }
 
             String name = cleanName(m.optString("name", ""), id);
-
             String entry = safeRelPath(m.optString("entry", "index.html"));
             if (entry == null) return fail("入口路径非法");
             if (!new File(src, entry).isFile()) return fail("入口文件不存在: " + entry);
@@ -246,14 +263,22 @@ public class AppStore {
             m.put("sha256", sha);
             m.put("source", hint == null ? "" : hint);
 
-            // 安装前静态扫描：不执行包内代码，只读文本资源。
-            JSONObject scan = PkgScanner.scan(src);
+            JSONObject changes = buildChanges(id, m, dirSize(src));
+
+            // 安装前静态扫描：不执行包内代码，只读文本资源。hint 参与信任分级。
+            JSONObject scan = PkgScanner.scan(src, hint);
             String level = scan.optString("level", "low");
-            boolean trusted = hint != null && (hint.startsWith("builtin") || hint.startsWith("vault"));
-            if (!trusted && ("high".equals(level) || "medium".equals(level))) {
-                return askConfirm(stage, src, m, sha, hint, scan);
+            boolean trusted = scan.optBoolean("trusted", false);
+            boolean skipLow = ctx.getSharedPreferences("omprefs", Context.MODE_PRIVATE)
+                    .getBoolean("skip_lowrisk_confirm", false);
+            // 非可信来源一律先给用户看扫描报告：中高风险必弹；低风险默认也弹，
+            // 除非用户在报告里勾了「低风险不再提示」。
+            boolean needConfirm = !trusted && ("high".equals(level) || "medium".equals(level)
+                    || ("low".equals(level) && !skipLow));
+            if (needConfirm) {
+                return askConfirm(stage, src, m, sha, hint, scan, changes);
             }
-            return commitStage(stage, src, m, sha, hint, scan);
+            return commitStage(stage, src, m, sha, hint, scan, changes);
         } catch (Exception e) {
             deleteRec(stage);
             String msg = e.getMessage();
@@ -262,28 +287,82 @@ public class AppStore {
         }
     }
 
-    /** 把已校验（且用户已确认风险）的暂存目录真正装进 apps/ */
-    private Result commitStage(File stage, File src, JSONObject m, String sha, String hint, JSONObject scan)
-            throws Exception {
+    /** 升级时的变更说明：版本、体积、文件增减 */
+    private JSONObject buildChanges(String id, JSONObject newM, long newBytes) {
+        JSONObject c = new JSONObject();
+        try {
+            JSONObject oldM = get(id);
+            boolean upgrade = oldM != null;
+            c.put("upgrade", upgrade);
+            c.put("fromVersion", upgrade ? oldM.optString("version", "") : "");
+            c.put("toVersion", newM.optString("version", ""));
+            long oldBytes = upgrade ? optLongSafe(oldM.opt("bytes"), dirSize(dir(id))) : 0;
+            c.put("fromBytes", oldBytes);
+            c.put("toBytes", newBytes);
+            c.put("deltaBytes", newBytes - oldBytes);
+        } catch (Exception ignored) { }
+        return c;
+    }
+
+    private static long optLongSafe(Object o, long fallback) {
+        if (o instanceof Number) return ((Number) o).longValue();
+        if (o instanceof String) {
+            try { return Long.parseLong((String) o); } catch (Exception ignored) { }
+        }
+        return fallback;
+    }
+
+    /**
+     * 把已校验（且用户已确认风险）的暂存目录真正装进 apps/。
+     * 升级时先把旧目录挪到回滚位；只有新目录完整落盘并通过校验后才删回滚位，
+     * 中途任何一步失败都把旧版还原，避免「更新到一半应用没了」。
+     */
+    private Result commitStage(File stage, File src, JSONObject m, String sha, String hint,
+                               JSONObject scan, JSONObject changes) throws Exception {
         String id = m.optString("id", "");
         String name = m.optString("name", id);
         File dest = dir(id);
-        boolean upgrade = dest.exists();
         File old = new File(root, "." + id + ".old");
         deleteRec(old);
-        if (upgrade && !dest.renameTo(old)) {
+        boolean upgrade = dest.exists();
+        boolean oldMoved = false;
+        if (upgrade) {
+            oldMoved = dest.renameTo(old);
+            if (!oldMoved) {
+                // 目录被占用无法整体改名时，退回复制方式保留一份回滚副本
+                try {
+                    copyDir(dest, old);
+                    oldMoved = new File(old, "manifest.json").isFile();
+                } catch (Exception ignored) { }
+                if (!oldMoved) deleteRec(old);
+            }
+        }
+
+        try {
+            if (!src.renameTo(dest)) {
+                copyDir(src, dest);
+                deleteRec(src);
+            }
+            // 落盘自检：入口必须存在，否则视为失败并回滚
+            String entry = m.optString("entry", "index.html");
+            if (!new File(dest, entry).isFile()) throw new IOException("落盘校验失败：入口文件丢失");
+        } catch (Exception e) {
             deleteRec(dest);
-            upgrade = false;
+            if (oldMoved && old.exists()) {
+                if (!old.renameTo(dest)) {
+                    try { copyDir(old, dest); } catch (Exception ignored) { }
+                }
+            }
+            deleteRec(old);
+            deleteRec(stage);
+            throw e;
         }
-        if (!src.renameTo(dest)) {
-            copyDir(src, dest);
-            deleteRec(src);
-        }
+
         deleteRec(old);
         deleteRec(stage);
 
         m.put("scan", scan);
-        rememberMeta(id, sha, hint, dirSize(dest), scan);
+        rememberMeta(id, sha, hint, dirSize(dest), scan, changes);
         cspCache.remove(id);
 
         Result r = new Result();
@@ -291,6 +370,7 @@ public class AppStore {
         r.msg = (upgrade ? "已更新 " : "已安装 ") + name;
         r.app = m;
         r.scan = scan;
+        r.changes = changes;
         return r;
     }
 
@@ -338,6 +418,11 @@ public class AppStore {
     }
 
     private void rememberMeta(String id, String sha, String source, long bytes, JSONObject scan) {
+        rememberMeta(id, sha, source, bytes, scan, null);
+    }
+
+    private void rememberMeta(String id, String sha, String source, long bytes,
+                              JSONObject scan, JSONObject changes) {
         try {
             SharedPreferences sp = ctx.getSharedPreferences("pkgmeta", Context.MODE_PRIVATE);
             JSONObject o = new JSONObject();
@@ -346,8 +431,70 @@ public class AppStore {
             o.put("bytes", bytes);
             o.put("at", System.currentTimeMillis());
             if (scan != null) o.put("scan", scan);
+            if (changes != null) o.put("changes", changes);
             sp.edit().putString(id, o.toString()).apply();
         } catch (Exception ignored) {
+        }
+    }
+
+    /** 列出每个已装应用的存储占用（供设置页统计） */
+    public String storageJson() {
+        JSONArray arr = new JSONArray();
+        File[] kids = root.listFiles();
+        if (kids != null) {
+            for (File d : kids) {
+                if (!d.isDirectory() || d.getName().startsWith(".") || !validId(d.getName())) continue;
+                try {
+                    JSONObject o = new JSONObject();
+                    o.put("id", d.getName());
+                    o.put("bytes", dirSize(d));
+                    o.put("files", countFiles(d));
+                    arr.put(o);
+                } catch (Exception ignored) { }
+            }
+        }
+        JSONObject out = new JSONObject();
+        try {
+            out.put("apps", arr);
+            out.put("appBytes", dirSize(root));
+            // 音乐盒自动缓存目录（不动存档，只统计体积）
+            File musicCache = new File(android.os.Environment.getExternalStorageDirectory(), "Music/OpenMini");
+            out.put("musicCacheBytes", dirSize(musicCache));
+        } catch (Exception ignored) { }
+        return out.toString();
+    }
+
+    private static int countFiles(File f) {
+        if (f == null || !f.exists()) return 0;
+        if (f.isFile()) return 1;
+        int n = 0;
+        File[] kids = f.listFiles();
+        if (kids != null) for (File k : kids) n += countFiles(k);
+        return n;
+    }
+
+    /** 清理音乐盒缓存的 mp3（只删 audio 文件，保留其他存档/配置） */
+    public int clearMusicCache() {
+        File dir = new File(android.os.Environment.getExternalStorageDirectory(), "Music/OpenMini");
+        final int[] n = {0};
+        clearAudioOnly(dir, n);
+        return n[0];
+    }
+
+    private static void clearAudioOnly(File f, int[] counter) {
+        if (f == null || !f.exists()) return;
+        if (f.isDirectory()) {
+            File[] kids = f.listFiles();
+            if (kids != null) for (File k : kids) clearAudioOnly(k, counter);
+            // 空目录顺手删掉（不影响非空的存档目录）
+            File[] rest = f.listFiles();
+            if (rest != null && rest.length == 0) f.delete();
+            return;
+        }
+        String nm = f.getName().toLowerCase(Locale.US);
+        if (nm.endsWith(".mp3") || nm.endsWith(".m4a") || nm.endsWith(".flac") || nm.endsWith(".wav")
+                || nm.endsWith(".part") || nm.endsWith(".download")) {
+            if (f.delete()) counter[0]++;
         }
     }
 

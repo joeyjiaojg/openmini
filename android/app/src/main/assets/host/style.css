@@ -755,3 +755,66 @@ html[lang="zh-CN"] #aboutZh { display: block; }
   background: rgba(20, 17, 14, 0.7); color: #C9A15A;
   font-size: 13px; line-height: 1; cursor: pointer;
 }
+
+/* ===== 安装前预检面板 ===== */
+.pre-sheet {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 13;
+  padding: 10px 20px calc(env(safe-area-inset-bottom, 0px) + 20px);
+  background: #1B1712; border-top: 1px solid rgba(201, 161, 90, 0.2);
+  border-radius: 20px 20px 0 0;
+  transform: translateY(102%); transition: transform 0.26s cubic-bezier(0.22, 0.8, 0.3, 1);
+}
+.pre-sheet.on { transform: translateY(0); }
+.pre-sheet h2 { margin: 0 0 10px; font-size: 16px; color: #E8D9B8; }
+.pre-info {
+  border: 1px solid rgba(201, 161, 90, 0.16); border-radius: 10px;
+  background: rgba(0, 0, 0, 0.2); padding: 6px 12px; margin-bottom: 10px;
+}
+.pre-row { display: flex; justify-content: space-between; gap: 12px; padding: 7px 0; border-bottom: 1px solid rgba(201, 161, 90, 0.08); font-size: 12px; }
+.pre-row:last-child { border-bottom: 0; }
+.pre-k { color: #8C8070; flex: 0 0 auto; }
+.pre-v { color: #E8D9B8; text-align: right; word-break: break-all; }
+
+/* ===== 扫描报告 v2：信任/变更/能力清单 ===== */
+.scan-trust { margin-bottom: 8px; font-size: 11px; color: #8C8070; }
+.trust-tag { display: inline-block; font-size: 10px; padding: 1px 7px; border-radius: 6px; margin-right: 4px; }
+.trust-tag.ok { background: rgba(120, 150, 110, 0.2); color: #B7CBA8; }
+.trust-tag.warn { background: rgba(201, 161, 90, 0.22); color: #E8D9B8; }
+.scan-changes { font-size: 11px; color: #C9A15A; line-height: 1.6; margin-bottom: 8px; }
+.scan-changes.on {
+  border-left: 2px solid #C9A15A; padding-left: 8px;
+  background: rgba(201, 161, 90, 0.08); border-radius: 4px;
+}
+.scan-caps { margin-bottom: 10px; }
+.scan-caps-h { font-size: 11px; color: #8C8070; margin-bottom: 6px; }
+.scan-caps-grid { display: flex; flex-wrap: wrap; gap: 5px; }
+.cap-chip {
+  font-size: 10px; padding: 3px 8px; border-radius: 8px;
+  border: 1px solid rgba(201, 161, 90, 0.2); background: rgba(0, 0, 0, 0.2); color: #C9A15A;
+}
+.cap-chip.high { border-color: rgba(196, 74, 60, 0.4); color: #F0A9A0; }
+.cap-chip.medium { border-color: rgba(201, 161, 90, 0.4); color: #E8D9B8; }
+.cap-chip.low { border-color: rgba(120, 150, 110, 0.3); color: #B7CBA8; }
+.cap-chip.declared { border-style: dashed; opacity: 0.85; }
+.scan-skip { display: flex; align-items: center; gap: 7px; font-size: 11px; color: #8C8070; margin: 0 0 12px; cursor: pointer; }
+.scan-skip input { accent-color: #C9A15A; }
+
+/* ===== 关于页：存储/隐私工具 ===== */
+.about-tools { margin-top: 20px; padding-top: 16px; border-top: 1px solid rgba(201, 161, 90, 0.15); }
+.about-tools h3 { font-size: 14px; color: #C9A15A; margin: 0 0 12px; }
+.about-tools .go { display: block; width: 100%; margin-bottom: 8px; }
+.storage-out {
+  white-space: pre-wrap; word-break: break-all; font-size: 11px; line-height: 1.7;
+  color: #C9A15A; background: rgba(0, 0, 0, 0.25); border: 1px solid rgba(201, 161, 90, 0.15);
+  border-radius: 10px; padding: 10px 12px; margin: 10px 0 0; max-height: 40vh; overflow-y: auto;
+}
+
+/* ===== 已装卡片：外联记录按钮 ===== */
+.net-btn {
+  position: absolute; top: 8px; right: 40px; z-index: 2;
+  width: 26px; height: 26px; padding: 0;
+  border: 1px solid rgba(201, 161, 90, 0.25); border-radius: 50%;
+  background: rgba(20, 17, 14, 0.7); color: #C9A15A;
+  font-size: 12px; line-height: 1; cursor: pointer;
+}
+.net-btn:active { background: rgba(255, 255, 255, 0.15); }

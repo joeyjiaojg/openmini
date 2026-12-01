@@ -126,6 +126,10 @@ public class MainActivity extends Activity {
     private Vault vault;
     private MiniServer server;
     private String currentAppId = null;   // 当前正在显示的应用（null = 启动器）
+    /* 运行时外联日志：记录每个应用实际访问过的外部域名（按 appId 存 SharedPreferences）。
+     * 与安装前的静态扫描互补：静态看「包里写了什么」，这里看「运行时真连了谁」。 */
+    private java.util.concurrent.ConcurrentHashMap<String, java.util.LinkedHashSet<String>> netLog =
+            new java.util.concurrent.ConcurrentHashMap<String, java.util.LinkedHashSet<String>>();
     private long lastBackAt = 0;
     private volatile boolean overlayOpen = false;
 
@@ -547,6 +551,7 @@ public class MainActivity extends Activity {
     private class Client extends WebViewClient {
         @Override
         public WebResourceResponse shouldInterceptRequest(WebView v, WebResourceRequest req) {
+            logOutbound(v, req.getUrl());
             return intercept(req.getUrl());
         }
 
@@ -591,6 +596,46 @@ public class MainActivity extends Activity {
             }
         }
         return true;
+    }
+
+    /** 记录应用运行时访问的非本地域名（含代理路径的真实目标），限每应用 80 条 */
+    private void logOutbound(WebView v, Uri u) {
+        try {
+            if (u == null || v == null) return;
+            String url = u.toString();
+            String host = u.getHost();
+            String id = appIdOfView(v);
+            if (id == null) return;
+            String target = null;
+            // __om__/proxy?u=... 同源代理：把真实目标记下来
+            String path = u.getPath() == null ? "" : u.getPath();
+            if (host != null && host.endsWith(DOMAIN) && path.endsWith(PART_PROXY)) {
+                target = u.getQueryParameter("u");
+            } else if (host != null && host.endsWith(DOMAIN)) {
+                return; // 其余同源请求不算外联
+            } else {
+                target = host;
+            }
+            if (target != null && target.startsWith("http")) {
+                try { target = new URL(target).getHost(); } catch (Exception ignored) { }
+            }
+            if (target == null || target.length() == 0) return;
+            java.util.LinkedHashSet<String> set = netLog.get(id);
+            if (set == null) {
+                set = new java.util.LinkedHashSet<String>();
+                netLog.put(id, set);
+            }
+            if (set.size() < 80) set.add(target.toLowerCase(Locale.US));
+        } catch (Exception ignored) { }
+    }
+
+    /** 找出某个 WebView 属于哪个应用 */
+    private String appIdOfView(WebView v) {
+        if (v == webView) return null;
+        for (int i = 0; i < appViews.size(); i++) {
+            if (appViews.valueAt(i) == v) return appViews.keyAt(i);
+        }
+        return null;
     }
 
     private WebResourceResponse intercept(Uri u) {
@@ -1046,10 +1091,46 @@ public class MainActivity extends Activity {
             out.put("at", meta.optLong("at", 0));
             JSONObject scan = meta.optJSONObject("scan");
             out.put("scan", scan == null ? new JSONObject() : scan);
+            JSONObject changes = meta.optJSONObject("changes");
+            if (changes != null) out.put("changes", changes);
         } catch (Exception e) {
             return "{\"ok\":false}";
         }
         return out.toString();
+    }
+
+    /** 运行时外联日志：某个应用访问过的外部域名 */
+    private String netLogJson(String id) {
+        JSONObject out = new JSONObject();
+        try {
+            java.util.LinkedHashSet<String> set = id == null ? null : netLog.get(id);
+            JSONArray arr = new JSONArray();
+            if (set != null) {
+                synchronized (set) {
+                    for (String h : set) arr.put(h);
+                }
+            }
+            out.put("ok", true);
+            out.put("hosts", arr);
+        } catch (Exception e) {
+            return "{\"ok\":false,\"hosts\":[]}";
+        }
+        return out.toString();
+    }
+
+    /** 存储占用统计 */
+    private String storageJson() { return store.storageJson(); }
+
+    /** 清理音乐缓存（只删音频文件） */
+    private String clearCacheJson() {
+        JSONObject o = new JSONObject();
+        try {
+            o.put("ok", true);
+            o.put("removed", store.clearMusicCache());
+        } catch (Exception e) {
+            try { o.put("ok", false); } catch (Exception ignored) { }
+        }
+        return o.toString();
     }
 
     private void progress(int pct) {
@@ -1301,6 +1382,24 @@ public class MainActivity extends Activity {
         if ("scanReport".equals(m)) {
             return scanReportJson(a);
         }
+        if ("netlog".equals(m)) {
+            return netLogJson(a);
+        }
+        if ("storage".equals(m)) {
+            return storageJson();
+        }
+        if ("clearCache".equals(m)) {
+            return clearCacheJson();
+        }
+        if ("setSkipLowRisk".equals(m)) {
+            getSharedPreferences("omprefs", MODE_PRIVATE).edit()
+                    .putBoolean("skip_lowrisk_confirm", "true".equals(a)).apply();
+            return "";
+        }
+        if ("getSkipLowRisk".equals(m)) {
+            return getSharedPreferences("omprefs", MODE_PRIVATE)
+                    .getBoolean("skip_lowrisk_confirm", false) ? "true" : "false";
+        }
         if ("setLang".equals(m)) {
             String lang = a == null ? "" : a.toLowerCase(Locale.US);
             if (!"zh".equals(lang) && !"en".equals(lang)) return "{\"ok\":false}";
@@ -1386,7 +1485,8 @@ public class MainActivity extends Activity {
                             // catalog 里版本更可靠（versionCode 用于覆盖升级判断），故覆盖文件名猜测值。
                             JSONObject meta = catalog.optJSONObject(appId);
                             if (meta != null) {
-                                String[] keys = {"name", "desc", "category", "icon", "version", "versionCode"};
+                                String[] keys = {"name", "desc", "category", "icon", "version", "versionCode",
+                                        "sha256", "updated", "updatedAt"};
                                 for (String k : keys) {
                                     if (meta.has(k)) item.put(k, meta.opt(k));
                                 }
@@ -1640,9 +1740,30 @@ public class MainActivity extends Activity {
 
     // ---------- 装包通道 ----------
 
-    private void installFromUrl(final String urlStr) {
+    private void installFromUrl(final String arg) {
         if (!inLauncher()) return;
-        if (urlStr == null || urlStr.trim().length() == 0) {
+        // 兼容两种入参：纯 URL 字符串，或 {"url":"...", "sha256":"...", "hint":"..."}
+        final String urlStr;
+        final String expectedSha;
+        final String hint;
+        try {
+            if (arg != null && arg.trim().startsWith("{")) {
+                JSONObject o = new JSONObject(arg);
+                urlStr = o.optString("url", "");
+                expectedSha = o.optString("sha256", "");
+                String h = o.optString("hint", "");
+                hint = h.length() > 0 ? h : "url:" + safeHost(urlStr);
+            } else {
+                urlStr = arg == null ? "" : arg.trim();
+                expectedSha = "";
+                hint = "url:" + safeHost(urlStr);
+            }
+        } catch (Exception e) {
+            AppStore.Result r = new AppStore.Result();
+            r.ok = false; r.msg = "安装参数错误"; result(r);
+            return;
+        }
+        if (urlStr.length() == 0) {
             AppStore.Result r = new AppStore.Result();
             r.ok = false;
             r.msg = "地址为空";
@@ -1653,10 +1774,10 @@ public class MainActivity extends Activity {
             public void run() {
                 File tmp = new File(getCacheDir(), "dl.zip");
                 try {
-                    download(urlStr.trim(), tmp);
+                    download(urlStr, tmp);
                     FileInputStream fi = new FileInputStream(tmp);
                     try {
-                        result(store.install(fi, "url:" + safeHost(urlStr)));
+                        result(store.install(fi, hint, expectedSha));
                     } finally {
                         AppStore.closeQuietly(fi);
                     }
