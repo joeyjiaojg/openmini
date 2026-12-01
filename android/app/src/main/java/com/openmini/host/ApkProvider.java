@@ -30,6 +30,11 @@ public class ApkProvider extends ContentProvider {
                 .path("/" + CAPTURE_DIR + "/" + name).build();
     }
 
+    static Uri diagUri() {
+        return new Uri.Builder().scheme("content").authority(AUTHORITY)
+                .path("/diagnostics.txt").build();
+    }
+
     /** 只解析本 provider 的白名单路径；越界返回 null */
     private File resolve(Uri uri) {
         if (uri == null || !AUTHORITY.equals(uri.getAuthority())) return null;
@@ -43,6 +48,9 @@ public class ApkProvider extends ContentProvider {
         }
         if ("/backup.zip".equals(path)) {
             return new File(c.getCacheDir(), "backup.zip");
+        }
+        if ("/diagnostics.txt".equals(path)) {
+            return new File(c.getCacheDir(), "diagnostics.txt");
         }
         String prefix = "/" + CAPTURE_DIR + "/";
         if (path.startsWith(prefix)) {
@@ -73,6 +81,7 @@ public class ApkProvider extends ContentProvider {
         String n = f.getName();
         if (n.endsWith(".jpg")) return "image/jpeg";
         if (n.endsWith(".zip")) return "application/zip";
+        if (n.endsWith(".txt")) return "text/plain";
         return "application/vnd.android.package-archive";
     }
 

@@ -93,13 +93,42 @@
     storage: function () { return call('storage'); },
     clearCache: function () { return call('clearCache'); },
     batchUpdate: function (list) { call('batchUpdate', list); },
+    storage: function () { return call('storage'); },
+    storageChanged: function () { call('storageChanged'); },
     diagnostics: function () { return call('diagnostics'); },
     copyText: function (s) { return call('copyText', s); },
+    exportDiag: function (s) { return call('exportDiag', s); },
     backup: function () { return call('backup'); },
     restore: function () { call('restore'); },
     setSkipLowRisk: function (v) { call('setSkipLowRisk', !!v); },
     getSkipLowRisk: function () { return call('getSkipLowRisk') === 'true'; }
   };
+
+  // 主题：auto 跟随系统，dark/light 手动覆盖；偏好存在 localStorage。
+  var themeMode = 'auto';
+  function syncTheme() {
+    try { themeMode = localStorage.getItem('om_theme') || 'auto'; } catch (e) { }
+    if (themeMode !== 'light' && themeMode !== 'dark') themeMode = 'auto';
+    var root = document.documentElement;
+    if (themeMode === 'auto') root.removeAttribute('data-theme');
+    else root.setAttribute('data-theme', themeMode);
+    var b = $('themeBtn');
+    if (b) {
+      var label = themeMode === 'auto' ? '自' : (themeMode === 'dark' ? '深' : '浅');
+      var title = themeMode === 'auto' ? '主题：跟随系统' :
+        (themeMode === 'dark' ? '主题：深色（点击回到跟随系统）' : '主题：浅色（点击切换到深色）');
+      b.textContent = label;
+      b.title = title;
+      b.setAttribute('aria-label', title);
+    }
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', themeMode === 'light' ? '#F7F3EA' : '#14110E');
+  }
+  function toggleTheme() {
+    themeMode = themeMode === 'auto' ? 'light' : (themeMode === 'light' ? 'dark' : 'auto');
+    try { localStorage.setItem('om_theme', themeMode); } catch (e) { }
+    syncTheme();
+  }
 
   // 按钮显示「点击后会切换到的语言」：当前英文显示「中」，当前中文显示「EN」。
   function syncLangBtn() {
@@ -928,6 +957,8 @@
   function bind() {
     var langBtn = $('langBtn');
     if (langBtn) langBtn.addEventListener('click', toggleLang, false);
+    var themeBtn = $('themeBtn');
+    if (themeBtn) themeBtn.addEventListener('click', toggleTheme, false);
 
     if ($('btnStorage')) $('btnStorage').addEventListener('click', showStorage, false);
     if ($('btnClearCache')) $('btnClearCache').addEventListener('click', clearCache, false);
@@ -946,15 +977,21 @@
         cp.id = 'btnCopyDiag';
         cp.className = 'go ghost';
         cp.textContent = '复制诊断报告';
-        cp.onclick = function () {
-          try { host().copyText(text); toast('已复制到剪贴板'); } catch (e) { toast('复制失败'); }
-        };
         out.parentNode.insertBefore(cp, out.nextSibling);
-      } else {
-        cp.onclick = function () {
-          try { host().copyText(text); toast('已复制到剪贴板'); } catch (e) { toast('复制失败'); }
-        };
+        var ex = document.createElement('button');
+        ex.id = 'btnExportDiag';
+        ex.className = 'go ghost';
+        ex.textContent = '导出诊断文件';
+        out.parentNode.insertBefore(ex, cp.nextSibling);
       }
+      cp.onclick = function () {
+        try { host().copyText(text); toast('已复制到剪贴板'); } catch (e) { toast('复制失败'); }
+      };
+      var ex = $('btnExportDiag');
+      ex.onclick = function () {
+        try { toast(host().exportDiag(text) === 'true' ? '已打开文件分享' : '导出失败'); }
+        catch (e) { toast('导出失败'); }
+      };
     }, false);
     if ($('btnBackup')) $('btnBackup').addEventListener('click', function () {
       var r = {};
@@ -1424,6 +1461,12 @@
     if (host()) host().home();
   };
 
+  /* 应用内改了缓存后由宿主通知，刷新已打开的存储面板 */
+  window.BoxUI.onStorageChanged = function () {
+    var out = $('storageOut');
+    if (out && !out.hidden) showStorage();
+  };
+
   window.BoxUI.closeOverlays = function () {
     if ($('dlg').className.indexOf('on') >= 0) {
       pendingDelete = null;
@@ -1436,6 +1479,7 @@
     }
   };
 
+  syncTheme();
   syncLangBtn();
   bind();
   load();

@@ -1293,11 +1293,38 @@
     if ($('#btnDiag')) $('#btnDiag').addEventListener('click', function () {
       var r = window.__om.diagnostics();
       var out = $('#storageOut');
+      var text = (r.text || '（暂无日志）') + '\n版本 ' + r.version + ' · ' + navigator.userAgent;
       if (out) {
-        out.textContent = '诊断报告：\n' + (r.text || '（暂无日志）') +
-          '\n版本 ' + r.version + ' · ' + navigator.userAgent;
+        out.textContent = '诊断报告（可导出给开发者）：\n' + text;
         out.hidden = false;
       }
+      var cp = $('#btnCopyDiag');
+      if (!cp) {
+        cp = document.createElement('button');
+        cp.id = 'btnCopyDiag'; cp.className = 'primary ghost';
+        cp.textContent = '复制诊断报告';
+        out.parentNode.insertBefore(cp, out.nextSibling);
+        var ex = document.createElement('button');
+        ex.id = 'btnExportDiag'; ex.className = 'primary ghost';
+        ex.textContent = '导出诊断文件';
+        out.parentNode.insertBefore(ex, cp.nextSibling);
+      }
+      cp.onclick = function () {
+        try { navigator.clipboard.writeText(text); toast('已复制到剪贴板'); }
+        catch (e) { toast('复制失败，请手动选择文本'); }
+      };
+      var ex = $('#btnExportDiag');
+      ex.onclick = function () {
+        try {
+          var blob = new Blob([text], { type: 'text/plain;charset=utf-8' });
+          var a = document.createElement('a');
+          a.href = URL.createObjectURL(blob);
+          a.download = 'openmini-diagnostics.txt';
+          document.body.appendChild(a); a.click();
+          setTimeout(function () { URL.revokeObjectURL(a.href); a.remove(); }, 1000);
+          toast('已导出诊断文件');
+        } catch (e) { toast('导出失败'); }
+      };
     }, false);
     if ($('#btnImport')) $('#btnImport').addEventListener('click', function () {
       $('#importFile').click();

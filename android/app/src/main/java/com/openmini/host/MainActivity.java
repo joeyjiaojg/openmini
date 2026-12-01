@@ -1681,6 +1681,14 @@ public class MainActivity extends Activity {
         if ("storage".equals(m)) {
             return storageJson();
         }
+        if ("storageChanged".equals(m)) {
+            // 音乐盒等在应用内改了缓存，通知常驻启动器刷新「关于」页存储统计。
+            try {
+                if (webView != null) webView.evaluateJavascript(
+                    "if (window.BoxUI && BoxUI.onStorageChanged) BoxUI.onStorageChanged();", null);
+            } catch (Exception ignored) { }
+            return "true";
+        }
         if ("diagnostics".equals(m)) {
             return diagnosticsJson();
         }
@@ -1689,6 +1697,25 @@ public class MainActivity extends Activity {
                 android.content.ClipboardManager cm = (android.content.ClipboardManager)
                         getSystemService(Context.CLIPBOARD_SERVICE);
                 if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("OpenMini", a == null ? "" : a));
+                return "true";
+            } catch (Exception e) {
+                return "false";
+            }
+        }
+        if ("exportDiag".equals(m)) {
+            // 把诊断报告写成 txt 并交给系统分享；不放公共目录，不需要存储权限。
+            try {
+                java.io.File f = new java.io.File(getCacheDir(), "diagnostics.txt");
+                java.io.FileOutputStream fos = new java.io.FileOutputStream(f, false);
+                try { fos.write(String.valueOf(a == null ? "" : a).getBytes("UTF-8")); }
+                finally { fos.close(); }
+                android.net.Uri u = ApkProvider.diagUri();
+                android.content.Intent si = new android.content.Intent(android.content.Intent.ACTION_SEND);
+                si.setType("text/plain");
+                si.putExtra(android.content.Intent.EXTRA_SUBJECT, "OpenMini 诊断报告");
+                si.putExtra(android.content.Intent.EXTRA_STREAM, u);
+                si.addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION);
+                startActivity(android.content.Intent.createChooser(si, "分享诊断报告"));
                 return "true";
             } catch (Exception e) {
                 return "false";
