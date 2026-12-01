@@ -212,13 +212,35 @@ public class AppStore {
             deleteRec(stage);
             if (!stage.mkdirs()) return fail("无法创建临时目录");
 
+            // 先按原始字节算整包 sha256，再解压。
+            // 不能边解压边算：ZipInputStream 不保证读完整个 zip（中央目录等），
+            // 对某些打包工具产出的包会得到与整包不同的摘要，误报 sha256 不匹配。
+            File raw = new File(stageRoot, "raw" + System.nanoTime() + ".zip");
             MessageDigest md = MessageDigest.getInstance("SHA-256");
-            unzip(new DigestInputStream(in, md), stage);
+            DigestInputStream dis = new DigestInputStream(in, md);
+            FileOutputStream fos = new FileOutputStream(raw);
+            try {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = dis.read(buf)) > 0) fos.write(buf, 0, n);
+            } finally {
+                closeQuietly(fos);
+                closeQuietly(dis);
+            }
             String sha = hex(md.digest());
             if (expectedSha != null && expectedSha.length() > 0
                     && !expectedSha.trim().equalsIgnoreCase(sha)) {
                 deleteRec(stage);
+                raw.delete();
                 return fail("校验失败：下载内容与清单不一致（sha256 不匹配），已拒绝安装");
+            }
+
+            FileInputStream rawIn = new FileInputStream(raw);
+            try {
+                unzip(rawIn, stage);
+            } finally {
+                closeQuietly(rawIn);
+                raw.delete();
             }
 
             File src = stage;
