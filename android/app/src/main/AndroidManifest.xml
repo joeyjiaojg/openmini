@@ -2,7 +2,29 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- 仅 Android 9 及以下写公共 Download 目录需要；10+ 走 MediaStore，不需要存储权限 -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <!-- 扫描宝拍照：不直接访问摄像头，只把拍照交给系统相机 app -->
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+
+    <!-- Android 11+ 包可见性：拍照/相册枚举与微信直达分享都要声明，否则查不到目标 app -->
+    <queries>
+        <package android:name="com.tencent.mm" />
+        <intent>
+            <action android:name="android.media.action.IMAGE_CAPTURE" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.PICK" />
+            <data android:mimeType="image/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.OPEN_DOCUMENT" />
+            <data android:mimeType="image/*" />
+        </intent>
+    </queries>
 
     <application
         android:allowBackup="false"
@@ -34,6 +56,13 @@
         <provider
             android:name=".ApkProvider"
             android:authorities="com.openmini.host.apkprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
+        <!-- 扫描宝：只暴露 cacheDir/share|capture/ 下白名单文件给系统分享/回读 -->
+        <provider
+            android:name=".ShareProvider"
+            android:authorities="com.openmini.host.shareprovider"
             android:exported="false"
             android:grantUriPermissions="true" />
     </application>

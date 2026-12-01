@@ -3,6 +3,7 @@ package com.openmini.host;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
+import android.content.ContentValues;
 import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
@@ -20,10 +21,13 @@ import android.media.session.PlaybackState;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.MediaStore;
 import android.provider.Settings;
 import android.util.ArrayMap;
+import android.util.Base64;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.View;
@@ -161,6 +165,12 @@ public class MainActivity extends Activity {
      * 与安装前的静态扫描互补：静态看「包里写了什么」，这里看「运行时真连了谁」。 */
     private java.util.concurrent.ConcurrentHashMap<String, java.util.LinkedHashSet<String>> netLog =
             new java.util.concurrent.ConcurrentHashMap<String, java.util.LinkedHashSet<String>>();
+    /* 扫描宝分享：分片接收 PDF/JPEG，落 cacheDir/share/ 后经 ShareProvider 只读授权 */
+    private ByteArrayOutputStream shareFileBuf = null;
+    private String shareFileName = null;
+    private String shareFileMime = null;
+    private int shareFileIndex = 0;
+
     private long lastBackAt = 0;
     private volatile boolean overlayOpen = false;
 
@@ -171,6 +181,8 @@ public class MainActivity extends Activity {
     private String mediaOwnerId = null;   // 当前占用媒体会话的应用 id（音乐盒上报）
     private long mediaKeyAt = 0;          // 车机容易重复发键，做 250ms 去抖
     private static final String MEDIA_APP = "music";
+    /** 允许用 shareFile 桥的应用：扫描宝（导出 PDF/JPEG 到微信） */
+    private static final String SCAN_APP = "scan";
 
     @Override
     protected void onCreate(Bundle b) {
@@ -1356,10 +1368,15 @@ public class MainActivity extends Activity {
             /* 应用页面（音乐盒）唯一可调用的桥：上报播放状态给车机 MediaSession。
              * 只收状态、不返回任何宿主能力，来源必须是已安装应用的 *.apps.local。 */
             if (!isLauncherUrl(url)) {
-                if ("mediaState".equals(req.optString("m", "")) && isAppUrl(url)) {
+                String m = req.optString("m", "");
+                if ("mediaState".equals(m) && isAppUrl(url)) {
                     mediaOwnerId = appSub(url);
                     mediaState(req.optJSONObject("a"));
                     res.confirm("{\"ok\":true}");
+                } else if ("shareFile".equals(m) && isAppUrl(url)) {
+                    /* 扫描宝导出 PDF/JPEG 到微信：只放行已安装应用页面，
+                     * shareFileBridge 内再用 appId 限定只有 scan 能调。 */
+                    res.confirm(shareFileBridge(appSub(url), req.optJSONObject("a")).toString());
                 } else {
                     res.confirm("{\"ok\":false,\"msg\":\"forbidden\"}");
                 }
@@ -1438,6 +1455,132 @@ public class MainActivity extends Activity {
     }
 
     /** 在 UI 线程执行，只做轻量工作；耗时操作一律开线程 */
+    /** 扫描宝分享桥：分片收 PDF/JPEG，公共目录留一份，再经 ShareProvider 授权后分享。
+     *  只有已安装的 scan 应用页面能调；应用页面调用由 Chrome.onJsPrompt 单独放行。 */
+    private JSONObject shareFileBridge(String appId, JSONObject a) {
+        JSONObject out = new JSONObject();
+        try {
+            if (!SCAN_APP.equals(appId) || a == null) throw new IOException("forbidden");
+            String op = a.optString("op", "");
+            if ("cancel".equals(op)) {
+                resetShare();
+                return out.put("ok", true);
+            }
+            if ("begin".equals(op)) {
+                String name = a.optString("name", "");
+                String mime = a.optString("mime", "application/pdf");
+                long size = a.optLong("size", 0);
+                if (!name.matches("[A-Za-z0-9_-]{1,60}\\.(pdf|jpg|jpeg|png)")) throw new IOException("bad name");
+                if (!"application/pdf".equals(mime) && !"image/jpeg".equals(mime)
+                        && !"image/png".equals(mime)) throw new IOException("bad mime");
+                if (size < 128 || size > 20 * 1024 * 1024) throw new IOException("文件大小异常");
+                shareFileBuf = new ByteArrayOutputStream();
+                shareFileName = name;
+                shareFileMime = mime;
+                shareFileIndex = 0;
+                return out.put("ok", true).put("chunk", 0);
+            }
+            if (!"chunk".equals(op) && !"finish".equals(op)) throw new IOException("bad op");
+            int i = a.optInt("i", -1), n = a.optInt("n", -1);
+            if (i < 0 || n < 1 || i >= n) throw new IOException("bad chunk");
+            if (shareFileBuf == null || shareFileName == null || i != shareFileIndex) {
+                throw new IOException("chunk order");
+            }
+            byte[] part = Base64.decode(a.optString("data", ""), Base64.DEFAULT);
+            if (shareFileBuf.size() + part.length > 20 * 1024 * 1024) throw new IOException("文件过大");
+            shareFileBuf.write(part);
+            shareFileIndex++;
+            if (i < n - 1) return out.put("ok", true).put("chunk", i);
+
+            byte[] bytes = shareFileBuf.toByteArray();
+            if (bytes.length < 128 || bytes.length > 20 * 1024 * 1024) throw new IOException("文件大小异常");
+
+            File shareDir = new File(getCacheDir(), "share");
+            if (!shareDir.exists() && !shareDir.mkdirs()) throw new IOException("无法创建分享缓存目录");
+            File cached = new File(shareDir, shareFileName);
+            FileOutputStream cos = new FileOutputStream(cached);
+            cos.write(bytes);
+            cos.flush();
+            cos.close();
+
+            String saved = writeScanFile(shareFileName, bytes);
+            launchShare(shareFileName, shareFileMime, a.optString("target", "wechat"));
+            resetShare();
+            return out.put("ok", true).put("saved", saved).put("shared", true);
+        } catch (Exception e) {
+            resetShare();
+            logDiag("分享失败: " + e);
+            try {
+                return out.put("ok", false).put("msg", e.getMessage() == null ? "拒绝" : e.getMessage());
+            } catch (Exception ignored) {
+                return out;
+            }
+        }
+    }
+
+    private void resetShare() {
+        shareFileBuf = null;
+        shareFileName = null;
+        shareFileMime = null;
+        shareFileIndex = 0;
+    }
+
+    /** 在公共 Download/OpenMini/Scan/ 留一份，文件管理器可见；10+ 用 MediaStore。 */
+    private String writeScanFile(String name, byte[] bytes) throws IOException {
+        if (Build.VERSION.SDK_INT >= 29) {
+            String rel = Environment.DIRECTORY_DOWNLOADS + "/OpenMini/Scan/";
+            ContentValues v = new ContentValues();
+            v.put(MediaStore.Downloads.DISPLAY_NAME, name);
+            v.put(MediaStore.Downloads.MIME_TYPE, shareTypeOf(name));
+            v.put(MediaStore.Downloads.RELATIVE_PATH, rel);
+            Uri uri = getContentResolver().insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, v);
+            if (uri == null) throw new IOException("MediaStore 插入失败");
+            OutputStream os = getContentResolver().openOutputStream(uri, "w");
+            if (os == null) throw new IOException("无法打开输出流");
+            os.write(bytes);
+            os.flush();
+            os.close();
+            return rel + name;
+        }
+        File dir = new File(Environment.getExternalStoragePublicDirectory(
+                Environment.DIRECTORY_DOWNLOADS), "OpenMini/Scan");
+        if (!dir.exists() && !dir.mkdirs()) throw new IOException("无法创建目录");
+        File f = new File(dir, name);
+        FileOutputStream os = new FileOutputStream(f);
+        os.write(bytes);
+        os.flush();
+        os.close();
+        return f.getAbsolutePath();
+    }
+
+    private static String shareTypeOf(String name) {
+        if (name.endsWith(".pdf")) return "application/pdf";
+        if (name.endsWith(".png")) return "image/png";
+        return "image/jpeg";
+    }
+
+    /** 微信装了就直达微信，否则走系统选择器（仍可手动选微信）。 */
+    private void launchShare(String name, String mime, String target) {
+        Uri uri = Uri.parse("content://" + ShareProvider.AUTHORITY + "/" + name);
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType(mime);
+        send.putExtra(Intent.EXTRA_STREAM, uri);
+        send.putExtra(Intent.EXTRA_SUBJECT, name);
+        send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
+        boolean wechat = "wechat".equals(target)
+                && getPackageManager().getLaunchIntentForPackage("com.tencent.mm") != null;
+        if (wechat) {
+            grantUriPermission("com.tencent.mm", uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            send.setPackage("com.tencent.mm");
+            send.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(send);
+        } else {
+            Intent chooser = Intent.createChooser(send, "分享文件到微信");
+            chooser.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(chooser);
+        }
+    }
+
     private String dispatch(String m, Object arg) {
         String a = arg instanceof String ? (String) arg : (arg == null ? null : String.valueOf(arg));
 

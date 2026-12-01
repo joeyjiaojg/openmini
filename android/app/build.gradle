@@ -18,8 +18,8 @@ android {
     compileSdk 36
 
     // CI 可以用 -PomVersionName / -PomVersionCode 覆盖，本地构建仍用这里的默认值
-    def defaultVersionCode = 38
-    def defaultVersionName = "1.9.5"
+    def defaultVersionCode = 39
+    def defaultVersionName = "1.9.6"
     def envVersionName = project.findProperty('omVersionName')
     def envVersionCode = project.findProperty('omVersionCode')
 
