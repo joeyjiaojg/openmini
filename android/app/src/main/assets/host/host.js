@@ -1150,10 +1150,19 @@
       lv.textContent = lvShort(fLevel);
       t.appendChild(lv);
       t.appendChild(document.createTextNode((zh ? (f.zh || f.en) : (f.en || f.zh)) || f.code));
+      var fc = Number(f.count) || 0;
+      if (fc > 1) {
+        var cnt = document.createElement('span');
+        cnt.className = 'scan-count';
+        cnt.textContent = ' ×' + fc;
+        t.appendChild(cnt);
+      }
       row.appendChild(t);
       var ff = document.createElement('div');
       ff.className = 'scan-row-f';
-      ff.textContent = f.file || '';
+      // v3 起 findings 按 code 聚合：files 是去重后的文件列表，旧报告仍是单个 file
+      var fl = f.files && f.files.length ? f.files : (f.file ? [f.file] : []);
+      ff.textContent = fl.length ? fl.slice(0, 3).join('、') + (fl.length > 3 ? ' 等' : '') : '';
       row.appendChild(ff);
       list.appendChild(row);
     }

@@ -359,6 +359,13 @@
         tag.textContent = '[' + lvShort(fLevel) + '] ';
         t.appendChild(tag);
         t.appendChild(document.createTextNode(zh ? (f.zh || f.en) : (f.en || f.zh)));
+        var fc = Number(f.count) || 0;
+        if (fc > 1) {
+          var cnt = document.createElement('span');
+          cnt.className = 'scan-count';
+          cnt.textContent = ' ×' + fc;
+          t.appendChild(cnt);
+        }
         row.appendChild(t);
         list.appendChild(row);
       }

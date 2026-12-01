@@ -26,20 +26,33 @@ import java.util.regex.Pattern;
  *  - caps.detected     : 从代码里检测到的能力，按类别聚合
  *  - trust / trusted   : 来源信任分级（builtin/vault 可信，url/picker/lan 需谨慎）
  *
+ * v3 修正「报告像一堆风险」的观感问题：
+ *  - findings 按 code 全局聚合（带 count/files），不再按文件重复堆叠同一条
+ *  - 正常行为（本地存储、外联网址、解压库的 fromCharCode）只进能力清单，不进风险列表/评分
+ *  - 评分按聚合后的条目数计算，不再按命中次数放大
+ *
  * 扫描结果随包一起保存，之后可随时回看。
  */
 final class PkgScanner {
 
     private static final int MAX_SCAN_FILES = 400;
     private static final int MAX_TEXT_LEN = 512 * 1024;
+    private static final int MAX_HITS_PER_FILE = 50;
 
     private static final class Rule {
         final Pattern re;
         final String zh, en, code, level, category;
-        Rule(String regex, int flags, String zh, String en, String code, String level, String category) {
+        final boolean risk;   // false = 仅能力提示，不进 findings、不计分
+        Rule(String regex, int flags, String zh, String en, String code,
+             String level, String category) {
+            this(regex, flags, zh, en, code, level, category, true);
+        }
+        Rule(String regex, int flags, String zh, String en, String code,
+             String level, String category, boolean risk) {
             re = Pattern.compile(regex, flags);
             this.zh = zh; this.en = en; this.code = code;
             this.level = level; this.category = category;
+            this.risk = risk;
         }
     }
 
@@ -51,7 +64,6 @@ final class PkgScanner {
             new Rule("\\bnew\\s+Function\\s*\\(", I, "动态代码执行", "new Function()", "dynamic_code", "high", "code"),
             new Rule("\\bdocument\\.write\\s*\\(", I, "动态写入页面", "document.write()", "dynamic_html", "high", "code"),
             new Rule("\\batob\\s*\\(", I, "编码/解码数据（常见于隐藏载荷）", "atob()", "obfuscation", "high", "code"),
-            new Rule("\\bString\\.fromCharCode\\s*\\(", I, "字符编码混淆", "String.fromCharCode()", "obfuscation", "high", "code"),
             new Rule("coinhive|cryptonight|webminer|miner\\.js", I, "疑似挖矿代码", "crypto mining", "mining", "high", "code"),
             new Rule("type\\s*=\\s*[\"']password[\"'][^>]*name\\s*=|name\\s*=\\s*[\"'](pass|pwd|password|token)[\"']", I,
                     "收集账号/密码输入", "password/token input", "credential", "high", "privacy"),
@@ -71,17 +83,51 @@ final class PkgScanner {
             new Rule("<form[^>]+action\\s*=\\s*[\"']https?:", I, "表单提交到外部地址", "remote form action", "exfil", "medium", "network")
     };
 
-    /** 低风险：提示性信息 */
+    /** 低风险：提示性信息；risk=false 的只进能力清单，不制造风险条目 */
     private static final Rule[] LOW = {
             new Rule("<script[^>]+src\\s*=\\s*[\"']https?:", I, "加载外部脚本", "remote script", "network", "low", "network"),
-            new Rule("https?://[A-Za-z0-9._-]+", I, "包含外部网址", "external URL", "url", "low", "network"),
+            new Rule("https?://[A-Za-z0-9._-]+", I, "包含外部网址", "external URL", "url", "low", "network", false),
             new Rule("window\\.open\\s*\\(|location\\.href\\s*=", 0, "跳转/打开新窗口", "navigation", "navigation", "low", "navigation"),
             new Rule("[A-Za-z0-9+/]{300,}={0,2}", 0, "超长编码字符串（可能隐藏代码）", "long encoded blob", "obfuscation", "low", "code"),
+            // pako 等解压库普遍用 String.fromCharCode 拼字节，原本的 HIGH 规则误伤合法应用
+            new Rule("\\bString\\.fromCharCode\\s*\\(", I, "字符编码（常见于解压/解码库）", "char code (often decoders)", "charcode", "low", "code", false),
             new Rule("localStorage\\s*\\.|sessionStorage\\s*\\.|indexedDB\\s*\\.", I,
-                    "本地存储访问（存档用，属正常行为）", "local storage access", "storage", "low", "storage")
+                    "本地存储访问（存档用，属正常行为）", "local storage access", "storage", "low", "storage", false)
     };
 
     private static final Pattern URL_HOST = Pattern.compile("https?://([A-Za-z0-9._-]+)");
+
+    /** 同一 code 的命中聚合为一条：count 为命中次数，files 去重 */
+    private static final class Aggregate {
+        final LinkedHashMap<String, JSONObject> items = new LinkedHashMap<String, JSONObject>();
+
+        void add(Rule r, String file) {
+            JSONObject o = items.get(r.code);
+            if (o == null) {
+                o = new JSONObject();
+                try {
+                    o.put("code", r.code);
+                    o.put("zh", r.zh);
+                    o.put("en", r.en);
+                    o.put("level", r.level);
+                    o.put("category", r.category);
+                    o.put("risk", r.risk);
+                    o.put("count", 0);
+                    o.put("files", new JSONArray());
+                } catch (Exception ignored) { }
+                items.put(r.code, o);
+            }
+            try {
+                o.put("count", o.optInt("count") + 1);
+                JSONArray files = o.optJSONArray("files");
+                boolean seen = false;
+                for (int i = 0; i < files.length(); i++) {
+                    if (file.equals(files.optString(i))) { seen = true; break; }
+                }
+                if (!seen) files.put(file);
+            } catch (Exception ignored) { }
+        }
+    }
 
     /** 扫描结果；level = low / medium / high */
     static JSONObject scan(File src) { return scan(src, ""); }
@@ -89,9 +135,9 @@ final class PkgScanner {
     /** hint 用于来源信任分级：builtin/vault 可信；url/picker/lan 需谨慎 */
     static JSONObject scan(File src, String hint) {
         JSONObject out = new JSONObject();
-        JSONArray findings = new JSONArray();
+        Aggregate agg = new Aggregate();
         Set<String> hosts = new HashSet<String>();
-        int files = 0, bytes = 0, hitsHigh = 0, hitsMedium = 0, hitsLow = 0;
+        int files = 0, bytes = 0;
         try {
             List<File> queue = new ArrayList<File>();
             queue.add(src);
@@ -112,9 +158,9 @@ final class PkgScanner {
                 files++;
                 bytes += body.length();
                 String rel = relPath(src, f);
-                hitsHigh += match(body, rel, HIGH, findings);
-                hitsMedium += match(body, rel, MEDIUM, findings);
-                hitsLow += match(body, rel, LOW, findings);
+                match(body, rel, HIGH, agg);
+                match(body, rel, MEDIUM, agg);
+                match(body, rel, LOW, agg);
                 Matcher hm = URL_HOST.matcher(body);
                 while (hm.find()) {
                     String h = hm.group(1).toLowerCase(Locale.US);
@@ -125,14 +171,39 @@ final class PkgScanner {
         } catch (Exception ignored) {
         }
 
-        String level = hitsHigh > 0 ? "high" : (hitsMedium > 0 ? "medium" : "low");
-        int score = Math.min(100, hitsHigh * 25 + hitsMedium * 8 + hitsLow * 2);
+        // findings 只收真正需要用户注意的项；所有命中（含正常行为）都进能力清单
+        JSONArray findings = new JSONArray();
+        JSONArray detected = new JSONArray();
+        int high = 0, medium = 0, low = 0;
+        try {
+            for (JSONObject item : agg.items.values()) {
+                JSONObject cap = new JSONObject();
+                cap.put("category", item.optString("category"));
+                cap.put("code", item.optString("code"));
+                cap.put("zh", item.optString("zh"));
+                cap.put("en", item.optString("en"));
+                cap.put("level", item.optString("level"));
+                cap.put("count", item.optInt("count"));
+                detected.put(cap);
+
+                if (!item.optBoolean("risk", true)) continue;
+                findings.put(item);
+                String lv = item.optString("level");
+                if ("high".equals(lv)) high++;
+                else if ("medium".equals(lv)) medium++;
+                else low++;
+            }
+        } catch (Exception ignored) { }
+
+        String level = high > 0 ? "high" : (medium > 0 ? "medium" : "low");
+        // 按聚合条目计分，不按命中次数：fetch 命中 20 次仍是一条中等能力
+        int score = Math.min(100, high * 25 + medium * 8 + low * 2);
         try {
             out.put("level", level);
             out.put("score", score);
-            out.put("high", hitsHigh);
-            out.put("medium", hitsMedium);
-            out.put("low", hitsLow);
+            out.put("high", high);
+            out.put("medium", medium);
+            out.put("low", low);
             out.put("filesScanned", files);
             out.put("bytesScanned", bytes);
             out.put("findings", findings);
@@ -141,7 +212,7 @@ final class PkgScanner {
             Collections.sort(sorted);
             for (String h : sorted) ha.put(h);
             out.put("hosts", ha);
-            out.put("caps", buildCaps(src, findings));
+            out.put("caps", buildCaps(src, detected));
 
             String trust = "external";
             boolean trusted = false;
@@ -159,11 +230,10 @@ final class PkgScanner {
         return out;
     }
 
-    /** 把发现按类别聚合为「能力清单」，并读取 manifest 里的声明（如 CSP） */
-    private static JSONObject buildCaps(File src, JSONArray findings) {
+    /** 把聚合好的检测能力 + manifest 声明合成能力清单 */
+    private static JSONObject buildCaps(File src, JSONArray detected) {
         JSONObject caps = new JSONObject();
         JSONArray declared = new JSONArray();
-        JSONArray detected = new JSONArray();
         try {
             File mf = new File(src, "manifest.json");
             if (mf.isFile()) {
@@ -194,29 +264,7 @@ final class PkgScanner {
             }
         } catch (Exception ignored) { }
 
-        LinkedHashMap<String, JSONObject> agg = new LinkedHashMap<String, JSONObject>();
         try {
-            for (int i = 0; i < findings.length(); i++) {
-                JSONObject f = findings.getJSONObject(i);
-                String cat = f.optString("category", "other");
-                String code = f.optString("code", "");
-                String key = cat + "/" + code;
-                JSONObject c = agg.get(key);
-                if (c == null) {
-                    c = new JSONObject();
-                    c.put("category", cat);
-                    c.put("code", code);
-                    c.put("zh", f.optString("zh"));
-                    c.put("en", f.optString("en"));
-                    c.put("level", f.optString("level", "low"));
-                    c.put("count", 0);
-                    agg.put(key, c);
-                }
-                c.put("count", c.optInt("count") + 1);
-            }
-        } catch (Exception ignored) { }
-        try {
-            for (JSONObject c : agg.values()) detected.put(c);
             caps.put("declared", declared);
             caps.put("detected", detected);
         } catch (Exception ignored) { }
@@ -232,28 +280,16 @@ final class PkgScanner {
         return f.getName();
     }
 
-    /** 每类模式最多记 3 条，避免报告爆炸；每条带自己的 level/category */
-    private static int match(String body, String file, Rule[] rules, JSONArray findings) {
-        int total = 0;
+    /** 每个规则在单个文件里最多计入 MAX_HITS_PER_FILE 次，防止异常膨胀 */
+    private static void match(String body, String file, Rule[] rules, Aggregate agg) {
         for (int i = 0; i < rules.length; i++) {
             Matcher m = rules[i].re.matcher(body);
             int n = 0;
-            while (m.find() && n < 3) {
-                try {
-                    JSONObject o = new JSONObject();
-                    o.put("code", rules[i].code);
-                    o.put("zh", rules[i].zh);
-                    o.put("en", rules[i].en);
-                    o.put("file", file);
-                    o.put("level", rules[i].level);
-                    o.put("category", rules[i].category);
-                    findings.put(o);
-                } catch (Exception ignored) { }
+            while (m.find() && n < MAX_HITS_PER_FILE) {
+                agg.add(rules[i], file);
                 n++;
-                total++;
             }
         }
-        return total;
     }
 
     private PkgScanner() { }

@@ -740,6 +740,7 @@ html[lang="zh-CN"] #aboutZh { display: block; }
 .scan-row:last-child { border-bottom: 0; }
 .scan-row-t { font-size: 12px; color: #E8D9B8; }
 .scan-row-t .lv { font-size: 10px; padding: 1px 5px; border-radius: 5px; margin-right: 6px; }
+.scan-count { color: #B7CBA8; font-size: 11px; margin-left: 2px; }
 .lv.high { background: rgba(196, 74, 60, 0.25); color: #F0A9A0; }
 .lv.medium { background: rgba(201, 161, 90, 0.22); color: #E8D9B8; }
 .lv.low { background: rgba(120, 150, 110, 0.2); color: #B7CBA8; }
