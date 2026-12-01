@@ -192,10 +192,11 @@ header .sub {
   border-color: rgba(88, 200, 120, 0.45);
 }
 
+/* 关闭运行中应用：卡片左下角（右上角留给外联记录） */
 .run-x {
   position: absolute;
-  top: 6px;
-  right: 6px;
+  bottom: 5px;
+  left: 5px;
   width: 24px;
   height: 24px;
   border: none;
@@ -212,12 +213,12 @@ header .sub {
   background: rgba(255, 255, 255, 0.2);
 }
 
-/* 桌面快捷方式入口：钉在应用图标右下角（图标 46px，卡片顶内边距 16px） */
+/* 桌面快捷方式入口：钉在卡片右下角（外层大框的角，不在内部图标上） */
 .shortcut-btn {
   position: absolute;
-  top: 38px;
-  left: calc(50% - 1px);
-  right: auto;
+  bottom: 5px;
+  right: 5px;
+  left: auto;
   z-index: 2;
   width: 24px;
   height: 24px;
@@ -234,11 +235,12 @@ header .sub {
   background: rgba(var(--gold-rgb), 0.32);
 }
 
+/* 运行中标记：左上角安全报告右侧，避开大框角落的角标 */
 .run-dot {
   position: absolute;
   top: 10px;
-  left: 10px;
-  font-size: 10px;
+  left: 35px;
+  font-size: 9px;
   color: var(--c-58c878);
   display: flex;
   align-items: center;
@@ -834,10 +836,10 @@ html[lang="zh-CN"] #aboutZh { display: block; }
 .scan-btns { display: flex; gap: 10px; }
 .scan-btns .go { flex: 1; }
 
-/* 安全报告：应用图标左上角 */
+/* 安全报告：卡片左上角（外层大框的角，不在内部图标上） */
 .scan-badge {
-  position: absolute; top: 16px; left: calc(50% - 23px); z-index: 2;
-  width: 26px; height: 26px; padding: 0;
+  position: absolute; top: 5px; left: 5px; z-index: 2;
+  width: 24px; height: 24px; padding: 0;
   border: 1px solid rgba(var(--gold-rgb), 0.25); border-radius: 50%;
   background: rgba(20, 17, 14, 0.7); color: var(--c-c9a15a);
   font-size: 13px; line-height: 1; cursor: pointer;
@@ -897,10 +899,10 @@ html[lang="zh-CN"] #aboutZh { display: block; }
 }
 
 /* ===== 已装卡片：外联记录按钮 ===== */
-/* 外联记录：应用图标右上角 */
+/* 外联记录：卡片右上角（外层大框的角，不在内部图标上） */
 .net-btn {
-  position: absolute; top: 16px; left: calc(50% - 3px); right: auto; z-index: 2;
-  width: 26px; height: 26px; padding: 0;
+  position: absolute; top: 5px; right: 5px; left: auto; z-index: 2;
+  width: 24px; height: 24px; padding: 0;
   border: 1px solid rgba(var(--gold-rgb), 0.25); border-radius: 50%;
   background: rgba(20, 17, 14, 0.7); color: var(--c-c9a15a);
   font-size: 12px; line-height: 1; cursor: pointer;

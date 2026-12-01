@@ -777,6 +777,9 @@
         shield.textContent = '🛡';
         shield.setAttribute('aria-label', '安全报告');
         shield.setAttribute('title', '安全报告');
+        ['touchstart', 'touchend', 'mousedown', 'mouseup'].forEach(function (t) {
+          shield.addEventListener(t, scStop, false);
+        });
         shield.addEventListener('click', function (e) {
           e.stopPropagation();
           showAppReport(a.id);
