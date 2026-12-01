@@ -3,10 +3,16 @@ package com.openmini.host;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.app.PendingIntent;
+import android.content.Context;
 import android.content.DialogInterface;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.ActivityInfo;
+import android.content.pm.ShortcutInfo;
+import android.content.pm.ShortcutManager;
+import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
+import android.graphics.drawable.Icon;
 import android.graphics.drawable.GradientDrawable;
 import android.media.MediaMetadata;
 import android.media.session.MediaSession;
@@ -84,6 +90,8 @@ public class MainActivity extends Activity {
     /** 应用侧的同源代理：给没有 CORS 头的公开接口兜底（只放行私有配置里的域名） */
     static final String PART_PROXY = "__om__/proxy";
     private static final String PROMPT_PREFIX = "__om__";
+    /** 桌面快捷方式带这个 extra 进来，值为应用 id，宿主直接 openApp */
+    static final String EXTRA_SHORTCUT_APP = "om_shortcut_app";
     private static final int REQ_PICK = 1001;
     private static final int REQ_INSTALL_UNKNOWN = 1002;
 
@@ -240,6 +248,19 @@ public class MainActivity extends Activity {
         }
 
         handleViewIntent(getIntent());
+        handleShortcutIntent(getIntent());
+    }
+
+    /** 桌面快捷方式点击进来：extra 带应用 id，直接打开对应应用 */
+    private void handleShortcutIntent(Intent intent) {
+        if (intent == null) return;
+        String id = intent.getStringExtra(EXTRA_SHORTCUT_APP);
+        if (id == null || !id.matches(ID_RE) || HOST.equals(id)) return;
+        JSONObject m = store.get(id);
+        if (m == null) return;
+        intent.removeExtra(EXTRA_SHORTCUT_APP); // 防止旋转/重启重复触发
+        if (!inLauncher()) goHome();
+        openApp(id);
     }
 
     private int dp(int v) {
@@ -302,6 +323,7 @@ public class MainActivity extends Activity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         handleViewIntent(intent);
+        handleShortcutIntent(intent);
     }
 
     // ---------- 虚拟域名 ----------
@@ -422,6 +444,71 @@ public class MainActivity extends Activity {
         applyOrientation(m);
         showAppView(id);
         notifyRunning();
+    }
+
+    /** 给已装应用创建桌面快捷方式：API 26+ 用 ShortcutManager 固定快捷方式，
+     *  低版本退回 INSTALL_SHORTCUT 广播。点击时用 extra 带应用 id 直接打开。 */
+    private String createShortcut(String id) {
+        JSONObject o = new JSONObject();
+        try {
+            if (id == null || !id.matches(ID_RE) || HOST.equals(id)) throw new IOException("应用不存在");
+            JSONObject m = store.get(id);
+            if (m == null) throw new IOException("应用不存在");
+            String name = m.optString("name", id);
+
+            Intent launch = new Intent(this, MainActivity.class);
+            launch.setAction(Intent.ACTION_MAIN);
+            launch.addCategory(Intent.CATEGORY_LAUNCHER);
+            launch.putExtra(EXTRA_SHORTCUT_APP, id);
+            launch.setFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TOP
+                    | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+
+            // 图标：优先用应用自己的 icon.png，取不到就用宿主图标
+            Bitmap bm = null;
+            String ic = m.optString("icon", "");
+            if (ic != null && ic.length() > 0) {
+                try {
+                    File f = new File(store.dir(id), ic);
+                    if (f.isFile()) bm = BitmapFactory.decodeFile(f.getAbsolutePath());
+                } catch (Exception ignored) {
+                }
+            }
+            final Bitmap iconBm = bm;
+
+            if (Build.VERSION.SDK_INT >= 26) {
+                ShortcutManager sm = (ShortcutManager) getSystemService(Context.SHORTCUT_SERVICE);
+                if (sm == null || !sm.isRequestPinShortcutSupported()) {
+                    throw new IOException("当前桌面不支持固定快捷方式");
+                }
+                ShortcutInfo.Builder b = new ShortcutInfo.Builder(this, "om_" + id)
+                        .setShortLabel(name)
+                        .setLongLabel(name)
+                        .setIntent(launch);
+                if (iconBm != null) b.setIcon(Icon.createWithBitmap(iconBm));
+                else b.setIcon(Icon.createWithResource(this, R.mipmap.ic_launcher));
+                boolean ok = sm.requestPinShortcut(b.build(), null);
+                o.put("ok", ok);
+                o.put("msg", ok ? "请在桌面确认添加「" + name + "」" : "创建失败");
+            } else {
+                // Android 7.x 及以下：传统桌面快捷方式广播
+                Intent add = new Intent("com.android.launcher.action.INSTALL_SHORTCUT");
+                add.putExtra(Intent.EXTRA_SHORTCUT_INTENT, launch);
+                add.putExtra(Intent.EXTRA_SHORTCUT_NAME, name);
+                if (iconBm != null) add.putExtra(Intent.EXTRA_SHORTCUT_ICON, iconBm);
+                else add.putExtra(Intent.EXTRA_SHORTCUT_ICON_RESOURCE,
+                        Intent.ShortcutIconResource.fromContext(this, R.mipmap.ic_launcher));
+                sendBroadcast(add);
+                o.put("ok", true);
+                o.put("msg", "已发送创建请求，稍后看桌面");
+            }
+        } catch (Exception e) {
+            try {
+                o.put("ok", false);
+                o.put("msg", e.getMessage() == null ? "创建失败" : e.getMessage());
+            } catch (Exception ignored) {
+            }
+        }
+        return o.toString();
     }
 
     private boolean inLauncher() {
@@ -1150,6 +1237,9 @@ public class MainActivity extends Activity {
         if ("open".equals(m)) {
             openApp(a);
             return "";
+        }
+        if ("shortcut".equals(m)) {
+            return createShortcut(a);
         }
         if ("home".equals(m)) {
             goHome();

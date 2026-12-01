@@ -153,5 +153,15 @@
   "全屏预览窗 + 底部四个蓝色主按钮（拍照/相册/一键去手写/生成PDF）同行；拍照自动框住主体A4纸（多纸场景只框一张，四边直线拟合支持旋转）；笔画宽度算法去手写（中性笔/圆珠笔黑蓝笔迹可擦，印刷正文保留）；点图全屏预览、滑动翻页、校正增强、多页排序；生成 PDF 显示完整保存路径并分享到微信。纯离线，无账号。": "Full-screen preview with four blue buttons at the bottom (Camera / Gallery / Erase handwriting / Generate PDF); auto-detect A4 paper with four-edge fitting and rotation support; stroke-width handwriting removal (erases black/blue pen while keeping printed text); tap for full-screen preview, swipe pages, deskew & enhance, reorder pages; PDF shows the full save path and can be shared to WeChat. Fully offline, no account.",
   "旋转屏幕": "Rotate screen",
   "旋转": "Rotate",
-  "转正": "Unrotate"
+  "转正": "Unrotate",
+  "添加到桌面": "Add to Home screen",
+  "到桌面": "to Home screen",
+  "添加「": "Add \"",
+  "」到桌面": "\" to Home screen",
+  "请在桌面确认添加": "Confirm on the Home screen to add ",
+  "创建失败": "Failed to create shortcut",
+  "已发送创建请求，稍后看桌面": "Shortcut request sent - check your Home screen",
+  "已发送创建请求，看桌面确认": "Shortcut request sent - confirm on your Home screen",
+  "当前桌面不支持固定快捷方式": "This launcher does not support pinned shortcuts",
+  "浏览器里预览不支持": "Not available in browser preview"
 }

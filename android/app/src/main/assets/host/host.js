@@ -67,6 +67,7 @@
     pick: function () { call('pick'); },
     remove: function (id) { call('remove', id); },
     open: function (id) { call('open', id); },
+    shortcut: function (id) { return call('shortcut', id); },
     home: function () { call('home'); },
     back: function () { call('back'); },
     running: function () { return call('running'); },
@@ -612,6 +613,27 @@
         ver.className = 'ver';
         ver.textContent = a.version ? 'v' + String(a.version) : '';
         card.appendChild(ver);
+
+        /* 创建桌面快捷方式：点一下由宿主在桌面加图标，点击图标直接打开该应用 */
+        var sc = document.createElement('button');
+        sc.className = 'shortcut-btn';
+        sc.textContent = '⇪';
+        sc.setAttribute('aria-label', '添加「' + (a.name || a.id) + '」到桌面');
+        sc.title = '添加到桌面';
+        function scStop(e) { e.stopPropagation(); }
+        ['touchstart', 'touchend', 'mousedown', 'mouseup'].forEach(function (t) {
+          sc.addEventListener(t, scStop, false);
+        });
+        sc.addEventListener('click', function (e) {
+          e.stopPropagation();
+          var h = host();
+          if (!h) { toast('浏览器里预览不支持'); return; }
+          var ret = h.shortcut(a.id);
+          var msg = '已发送创建请求，看桌面确认';
+          try { var r = JSON.parse(ret); if (r && r.msg) msg = r.msg; } catch (err) { }
+          toast(msg);
+        }, false);
+        card.appendChild(sc);
 
         /* 任务管理：运行中的应用带 ✕，用户点 ✕ 才真正关闭（音乐也会停） */
         if (runningIds[a.id]) {

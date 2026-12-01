@@ -1094,5 +1094,14 @@
   "—": "—",
   "旋转屏幕": "Rotate screen",
   "旋转": "Rotate",
-  "转正": "Unrotate"
+  "转正": "Unrotate",
+  "添加到桌面": "Add to Home screen",
+  "到桌面": "to Home screen",
+  "添加「": "Add \"",
+  "」到桌面": "\" to Home screen",
+  "请在桌面确认添加": "Confirm on the Home screen to add ",
+  "创建失败": "Failed to create shortcut",
+  "已发送创建请求，稍后看桌面": "Shortcut request sent - check your Home screen",
+  "已发送创建请求，看桌面确认": "Shortcut request sent - confirm on your Home screen",
+  "当前桌面不支持固定快捷方式": "This launcher does not support pinned shortcuts"
 }

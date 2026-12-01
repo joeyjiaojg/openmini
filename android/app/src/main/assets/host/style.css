@@ -132,6 +132,30 @@ header .sub {
   background: rgba(255, 255, 255, 0.2);
 }
 
+/* 桌面快捷方式入口：卡片右上角（运行中应用让位给 run-x，下移到第二行） */
+.shortcut-btn {
+  position: absolute;
+  top: 6px;
+  right: 6px;
+  z-index: 2;
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(201, 161, 90, 0.25);
+  border-radius: 50%;
+  background: rgba(201, 161, 90, 0.14);
+  color: #E8C98A;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+}
+.card.running .shortcut-btn {
+  top: 34px;
+}
+.shortcut-btn:active {
+  background: rgba(201, 161, 90, 0.32);
+}
+
 .run-dot {
   position: absolute;
   top: 10px;
