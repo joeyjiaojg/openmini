@@ -9,7 +9,7 @@
  */
 'use strict';
 
-var VERSION = 'v1.aebb1cd545f0';
+var VERSION = 'v1.59e7abb36c8c';
 var CACHE = 'om-pwa-' + VERSION;
 var SCOPE = new URL(self.registration.scope);
 var BASE = SCOPE.pathname; // 例如 /openmini/

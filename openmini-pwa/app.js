@@ -779,10 +779,10 @@
       if (ev.target.closest && ev.target.closest('button')) return;
       var card = ev.target.closest ? ev.target.closest('.card') : null;
       if (!card) return;
+      clearPress();
       pressCard = card;
       pressPoint = pointOf(ev);
       if (editMode) { beginDrag(); return; }
-      clearPress();
       pressTimer = setTimeout(function () {
         pressTimer = null;
         beginDrag();
