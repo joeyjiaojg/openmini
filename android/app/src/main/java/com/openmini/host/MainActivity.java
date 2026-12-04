@@ -869,6 +869,27 @@ public class MainActivity extends Activity {
             }
         }
 
+        /* 微信小游戏兼容层：宿主提供一份 wx.* + CommonJS 加载器，注入到所有应用页面。
+           应用包无需自带兼容代码；路径保留，避免与包内资源重名。 */
+        if ("__om_wx_compat__.js".equals(rel)) {
+            try {
+                InputStream src = getAssets().open("host/wx-compat.js");
+                ByteArrayOutputStream cb = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = src.read(buf)) > 0) cb.write(buf, 0, n);
+                src.close();
+                WebResourceResponse cr = new WebResourceResponse("text/javascript", "UTF-8",
+                        new ByteArrayInputStream(cb.toByteArray()));
+                HashMap<String, String> ch = new HashMap<String, String>();
+                ch.put("Cache-Control", "no-store");
+                cr.setResponseHeaders(ch);
+                return cr;
+            } catch (Exception e) {
+                return notFound();
+            }
+        }
+
         /* 私有市场赋能配置：只下发给清单里配置过、且宿主已解锁的那个应用自己。
            没解锁 / 没配过 → 403 内容，应用自然降级为纯本地模式。 */
         if (PART_VAULT.equals(rel)) {
@@ -1084,7 +1105,10 @@ public class MainActivity extends Activity {
             if (html.indexOf("__om_i18n__.js") >= 0) {
                 return new ByteArrayInputStream(html.getBytes("UTF-8"));
             }
-            String tag = "<script src=\"/__om_i18n__.js\"></script>";
+            // 宿主级微信小游戏兼容层先于应用代码加载；wx-compat.js 惰性初始化，
+            // 普通 H5 应用不调用 wx.* 就完全没有副作用。
+            String tag = "<script src=\"/__om_wx_compat__.js\"></script>"
+                    + "<script src=\"/__om_i18n__.js\"></script>";
             Matcher m = Pattern.compile("</head\\s*>", Pattern.CASE_INSENSITIVE).matcher(html);
             if (m.find()) {
                 html = html.substring(0, m.start()) + tag + html.substring(m.start());

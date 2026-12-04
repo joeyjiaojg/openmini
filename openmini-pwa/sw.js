@@ -23,6 +23,7 @@ var SHELL = [
   'om-i18n.js',
   'pako-inflate.js',
   'shim.js',
+  'wx-compat.js',
   'style.css',
   'manifest.json',
   'icon-180.png',
@@ -149,6 +150,7 @@ self.addEventListener('message', function (event) {
 
 function injectShim(html, id) {
   var tag = '<script src="' + BASE + 'shim.js" data-om-id="' + id + '"></' + 'script>'
+    + '<script src="' + BASE + 'wx-compat.js"></' + 'script>'
     + '<script src="' + BASE + 'om-i18n.js"></' + 'script>';
   var head = html.search(/<head[^>]*>/i);
   if (head >= 0) {
