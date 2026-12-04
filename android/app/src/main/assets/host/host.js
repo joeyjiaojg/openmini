@@ -692,16 +692,153 @@
     h.updateInstall();
   }
 
+  /* -------- 已装应用排序（拖动顺序持久化） -------- */
+  var ORDER_KEY = 'om_app_order';
+  function loadAppOrder() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(ORDER_KEY) || '[]');
+      return Array.isArray(raw) ? raw.filter(function (x) { return typeof x === 'string'; }) : [];
+    } catch (e) { return []; }
+  }
+  function saveAppOrder(ids) {
+    try { localStorage.setItem(ORDER_KEY, JSON.stringify(ids)); } catch (e) { }
+  }
+  function orderedApps() {
+    var order = loadAppOrder();
+    var rank = {};
+    order.forEach(function (id, i) { rank[id] = i; });
+    return apps.slice().sort(function (a, b) {
+      var ai = rank[a.id], bi = rank[b.id];
+      if (ai === undefined && bi === undefined) return 0;
+      if (ai === undefined) return 1;
+      if (bi === undefined) return -1;
+      return ai - bi;
+    });
+  }
+
+  var editMode = false;
+  var dragCard = null;
+  var pressTimer = null;
+  var pressCard = null;
+  var pressPoint = null;
+
+  function setEditMode(on) {
+    editMode = !!on;
+    var g = $('grid');
+    if (g) g.className = 'grid' + (editMode ? ' editing' : '');
+  }
+
+  function pointOf(ev) {
+    var t = ev.touches && ev.touches[0] ? ev.touches[0] : ev;
+    return { x: t.clientX, y: t.clientY };
+  }
+  function cardAt(g, x, y) {
+    var els = g.querySelectorAll('.card');
+    for (var i = 0; i < els.length; i++) {
+      var r = els[i].getBoundingClientRect();
+      if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return els[i];
+    }
+    return null;
+  }
+  function clearPress() {
+    if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+    pressCard = null; pressPoint = null;
+  }
+  function bindGridReorder(g) {
+    if (g.__reorderBound) return;
+    g.__reorderBound = true;
+    function beginDrag() {
+      if (!pressCard) return;
+      dragCard = pressCard;
+      setEditMode(true);
+      dragCard.classList.add('dragging');
+      // 长按进入编辑态后松手会产生一次 click，必须抑制，否则立即退出编辑态
+      suppressClick = true;
+      if (navigator.vibrate) { try { navigator.vibrate(15); } catch (e) { } }
+    }
+    function onDown(ev) {
+      if (ev.target.tagName === 'BUTTON') return;
+      var card = ev.target.closest ? ev.target.closest('.card') : null;
+      if (!card) return;
+      pressCard = card;
+      pressPoint = pointOf(ev);
+      if (editMode) { beginDrag(); return; }
+      clearPress();
+      pressTimer = setTimeout(function () { pressTimer = null; beginDrag(); }, 500);
+    }
+    function onMove(ev) {
+      var p = pointOf(ev);
+      if (pressCard && !dragCard && pressPoint &&
+          (Math.abs(p.x - pressPoint.x) > 12 || Math.abs(p.y - pressPoint.y) > 12)) clearPress();
+      if (!dragCard) return;
+      if (ev.cancelable) ev.preventDefault();
+      var over = cardAt(g, p.x, p.y);
+      var cards = Array.prototype.slice.call(g.querySelectorAll('.card'));
+      cards.forEach(function (c) { c.classList.remove('drop-target'); });
+      if (over && over !== dragCard) {
+        over.classList.add('drop-target');
+        var a = cards.indexOf(dragCard), b = cards.indexOf(over);
+        if (a >= 0 && b >= 0) {
+          if (a < b) g.insertBefore(dragCard, over.nextSibling);
+          else g.insertBefore(dragCard, over);
+        }
+      }
+    }
+    function onUp() {
+      clearPress();
+      if (!dragCard) return;
+      dragCard.classList.remove('dragging');
+      var cards = g.querySelectorAll('.card');
+      var ids = [];
+      for (var i = 0; i < cards.length; i++) ids.push(cards[i].getAttribute('data-id'));
+      saveAppOrder(ids);
+      dragCard = null;
+      toast('顺序已保存');
+    }
+    g.addEventListener('touchstart', onDown, { passive: true });
+    g.addEventListener('touchmove', onMove, { passive: false });
+    g.addEventListener('touchend', onUp);
+    g.addEventListener('touchcancel', onUp);
+    g.addEventListener('mousedown', onDown);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+    g.addEventListener('click', function (ev) {
+      if (ev.target.tagName === 'BUTTON') return;
+      if (suppressClick) { suppressClick = false; ev.stopPropagation(); return; }
+      if (editMode) { ev.stopPropagation(); setEditMode(false); }
+    }, true);
+  }
+
   function render() {
     renderMarket();
     var g = $('grid');
+    setEditMode(false);
     while (g.firstChild) g.removeChild(g.firstChild);
     $('empty').style.display = apps.length ? 'none' : 'block';
-    for (var i = 0; i < apps.length; i++) {
+    bindGridReorder(g);
+    var sortedApps = orderedApps();
+    for (var i = 0; i < sortedApps.length; i++) {
       (function (a) {
         var card = document.createElement('div');
         card.className = 'card' + (runningIds[a.id] ? ' running' : '');
+        card.setAttribute('data-id', a.id);
         card.appendChild(iconNode(a));
+
+        /* 编辑态删除按钮（长按后出现） */
+        var del = document.createElement('button');
+        del.className = 'card-del';
+        del.textContent = '×';
+        del.setAttribute('aria-label', '删除 ' + (a.name || a.id));
+        del.title = '删除';
+        ['touchstart', 'touchend', 'mousedown', 'mouseup', 'click'].forEach(function (t) {
+          del.addEventListener(t, function (e) { e.stopPropagation(); }, false);
+        });
+        del.addEventListener('click', function (e) {
+          e.stopPropagation();
+          setEditMode(false);
+          askDelete(a);
+        }, false);
+        card.appendChild(del);
 
         var nm = document.createElement('div');
         nm.className = 'nm';
@@ -788,7 +925,7 @@
 
         bindCard(card, a);
         g.appendChild(card);
-      })(apps[i]);
+      })(sortedApps[i]);
     }
   }
 
@@ -798,36 +935,10 @@
   }
 
   function bindCard(card, app) {
-    var timer = null;
-    var longFired = false;
-
-    function cancel() {
-      if (timer) { clearTimeout(timer); timer = null; }
-    }
-
-    function press() {
-      longFired = false;
-      cancel();
-      timer = setTimeout(function () {
-        timer = null;
-        longFired = true;
-        suppressClick = true;
-        askDelete(app);
-      }, 620);
-    }
-
-    function release() { cancel(); }
-
-    card.addEventListener('touchstart', press, false);
-    card.addEventListener('touchend', release, false);
-    card.addEventListener('touchmove', release, false);
-    card.addEventListener('touchcancel', release, false);
-    card.addEventListener('mousedown', press, false);
-    card.addEventListener('mouseup', release, false);
-    card.addEventListener('mouseleave', release, false);
-
+    // 长按/拖动的按键状态统一由 grid 上的 bindGridReorder 处理；
+    // 这里只负责「普通点击打开应用」，编辑态下点击一律不打开。
     card.addEventListener('click', function () {
-      if (longFired || suppressClick) { longFired = false; suppressClick = false; return; }
+      if (editMode || suppressClick) { suppressClick = false; return; }
       openApp(app.id);
     }, false);
   }

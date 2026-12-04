@@ -701,20 +701,160 @@
     });
   }
 
+  /* -------- 已装应用排序（拖动顺序持久化） -------- */
+  var ORDER_KEY = 'om_app_order';
+  function loadAppOrder() {
+    try {
+      var raw = JSON.parse(localStorage.getItem(ORDER_KEY) || '[]');
+      return Array.isArray(raw) ? raw.filter(function (x) { return typeof x === 'string'; }) : [];
+    } catch (e) { return []; }
+  }
+  function saveAppOrder(ids) {
+    try { localStorage.setItem(ORDER_KEY, JSON.stringify(ids)); } catch (e) { }
+  }
+  function orderedApps() {
+    var order = loadAppOrder();
+    var rank = {};
+    order.forEach(function (id, i) { rank[id] = i; });
+    return state.apps.slice().sort(function (a, b) {
+      var ai = rank[a.id], bi = rank[b.id];
+      if (ai === undefined && bi === undefined) {
+        return String(a.name).localeCompare(String(b.name), 'zh-CN');
+      }
+      if (ai === undefined) return 1;
+      if (bi === undefined) return -1;
+      return ai - bi;
+    });
+  }
+
+  // 长按进入编辑态 → 按住拖动重排；编辑态下点 × 删除，点卡片本身退出编辑态。
+  var editMode = false;
+  var pressTimer = null;
+  var pressCard = null;
+  var pressPoint = null;
+  var dragCard = null;
+  var dragged = false;
+  var suppressClick = false;
+
+  function setEditMode(on) {
+    editMode = !!on;
+    var grid = $('#grid');
+    if (grid) grid.classList.toggle('editing', editMode);
+  }
+
+  function isEditIntent(x, y) {
+    if (!pressPoint) return false;
+    return Math.abs(x - pressPoint.x) < 12 && Math.abs(y - pressPoint.y) < 12;
+  }
+
+  function bindGridReorder(grid) {
+    function pointOf(ev) {
+      var t = ev.touches && ev.touches[0] ? ev.touches[0] : ev;
+      return { x: t.clientX, y: t.clientY };
+    }
+    function cardAt(x, y) {
+      var els = grid.querySelectorAll('.card');
+      for (var i = 0; i < els.length; i++) {
+        var r = els[i].getBoundingClientRect();
+        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) return els[i];
+      }
+      return null;
+    }
+    function clearPress() {
+      if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; }
+      pressCard = null; pressPoint = null;
+    }
+    function beginDrag() {
+      if (!pressCard) return;
+      dragCard = pressCard;
+      dragged = true;
+      dragCard.classList.add('dragging');
+      setEditMode(true);
+      // 长按进入编辑态后，手指/鼠标松开会产生一次 click；
+      // 若不抑制，下面的捕获 handler 会立刻退出编辑态，导致删除按钮一闪而过。
+      suppressClick = true;
+      if (navigator.vibrate) { try { navigator.vibrate(15); } catch (e) { } }
+    }
+    function onDown(ev) {
+      if (ev.target.closest && ev.target.closest('button')) return;
+      var card = ev.target.closest ? ev.target.closest('.card') : null;
+      if (!card) return;
+      pressCard = card;
+      pressPoint = pointOf(ev);
+      if (editMode) { beginDrag(); return; }
+      clearPress();
+      pressTimer = setTimeout(function () {
+        pressTimer = null;
+        beginDrag();
+      }, 500);
+    }
+    function onMove(ev) {
+      var p = pointOf(ev);
+      if (pressCard && !dragCard && !isEditIntent(p.x, p.y)) clearPress();
+      if (!dragCard) return;
+      if (ev.cancelable) ev.preventDefault();
+      var over = cardAt(p.x, p.y);
+      var cards = Array.prototype.slice.call(grid.querySelectorAll('.card'));
+      cards.forEach(function (c) { c.classList.remove('drop-target'); });
+      if (over && over !== dragCard) {
+        over.classList.add('drop-target');
+        var a = cards.indexOf(dragCard), b = cards.indexOf(over);
+        if (a >= 0 && b >= 0) {
+          if (a < b) grid.insertBefore(dragCard, over.nextSibling);
+          else grid.insertBefore(dragCard, over);
+        }
+      }
+    }
+    function onUp() {
+      clearPress();
+      if (!dragCard) return;
+      dragCard.classList.remove('dragging');
+      var cards = grid.querySelectorAll('.card');
+      var ids = [];
+      for (var i = 0; i < cards.length; i++) ids.push(cards[i].getAttribute('data-id'));
+      saveAppOrder(ids);
+      dragCard = null;
+      toast('顺序已保存');
+    }
+
+    grid.addEventListener('touchstart', onDown, { passive: true });
+    grid.addEventListener('touchmove', onMove, { passive: false });
+    grid.addEventListener('touchend', onUp);
+    grid.addEventListener('touchcancel', onUp);
+    grid.addEventListener('mousedown', onDown);
+    window.addEventListener('mousemove', onMove);
+    window.addEventListener('mouseup', onUp);
+
+    grid.addEventListener('click', function (ev) {
+      if (ev.target.closest && ev.target.closest('button')) return;
+      if (suppressClick) { suppressClick = false; ev.stopPropagation(); return; }
+      if (dragged) { dragged = false; ev.stopPropagation(); return; }
+      var card = ev.target.closest ? ev.target.closest('.card') : null;
+      if (editMode) { ev.stopPropagation(); setEditMode(false); return; }
+      if (!card) setEditMode(false);
+    }, true);
+    document.addEventListener('click', function (ev) {
+      if (!editMode) return;
+      if (ev.target.closest && ev.target.closest('#grid')) return;
+      setEditMode(false);
+    });
+  }
+
   function renderApps() {
     var grid = $('#grid');
     grid.textContent = '';
+    setEditMode(false);
     var empty = $('#empty');
     if (!state.apps.length) {
       empty.hidden = false;
       return;
     }
     empty.hidden = true;
+    if (!grid.__reorderBound) { bindGridReorder(grid); grid.__reorderBound = true; }
 
-    state.apps.slice().sort(function (a, b) {
-      return String(a.name).localeCompare(String(b.name), 'zh-CN');
-    }).forEach(function (app) {
+    orderedApps().forEach(function (app) {
       var card = el('div', 'card');
+      card.setAttribute('data-id', app.id);
       card.tabIndex = 0;
       card.setAttribute('role', 'button');
       card.setAttribute('aria-label', '打开 ' + app.name);

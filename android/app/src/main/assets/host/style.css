@@ -168,7 +168,7 @@ header .sub {
 
 .grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 14px;
 }
 
@@ -179,13 +179,64 @@ header .sub {
   align-items: center;
   justify-content: center;
   gap: 8px;
+  min-width: 0;
   padding: 16px 6px 12px;
   min-height: 116px;
   border: 1px solid rgba(var(--gold-rgb), 0.16);
   border-radius: 14px;
   background: var(--c-1c1813);
+  touch-action: pan-y;
   transition: transform 0.12s ease, background 0.12s ease;
 }
+
+/* 长按编辑态：抖动高亮 + 显删除按钮 + 拖动反馈 */
+.grid.editing .card {
+  border-color: rgba(var(--gold-rgb), 0.75);
+  touch-action: none;
+  animation: card-jitter 0.28s ease-in-out infinite alternate;
+}
+.grid.editing .card.dragging {
+  opacity: 0.55;
+  border-style: dashed;
+  transform: scale(1.04);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  z-index: 10;
+}
+.grid.editing .card.drop-target { border-color: #7EC8A0; transform: scale(0.96); }
+@keyframes card-jitter {
+  from { transform: rotate(-0.5deg); }
+  to   { transform: rotate(0.5deg); }
+}
+
+/* 编辑态删除按钮：左上角（右上角留给外联/安全报告） */
+.card-del {
+  position: absolute;
+  top: 5px;
+  left: 5px;
+  z-index: 6;
+  width: 24px;
+  height: 24px;
+  border: 1px solid rgba(255, 130, 130, 0.5);
+  border-radius: 50%;
+  background: rgba(120, 40, 40, 0.85);
+  color: #FFC0C0;
+  font-size: 13px;
+  line-height: 1;
+  padding: 0;
+  cursor: pointer;
+  opacity: 0;
+  pointer-events: none;
+}
+.grid.editing .card-del { opacity: 1; pointer-events: auto; }
+
+.edit-tip {
+  margin: 8px 2px 0;
+  font-size: 11.5px;
+  color: rgba(var(--gold-rgb), 0.9);
+  text-align: center;
+  display: none;
+}
+.grid.editing ~ .edit-tip { display: block; }
 
 /* 任务管理：运行中的应用 */
 .card.running {

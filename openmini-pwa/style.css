@@ -301,11 +301,11 @@ button { font-family: inherit; }
 }
 .grid {
   display: grid;
-  grid-template-columns: repeat(3, 1fr);
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px;
 }
-@media (min-width: 620px) { .grid { grid-template-columns: repeat(5, 1fr); } }
-@media (min-width: 900px) { .grid { grid-template-columns: repeat(6, 1fr); } }
+@media (min-width: 620px) { .grid { grid-template-columns: repeat(5, minmax(0, 1fr)); } }
+@media (min-width: 900px) { .grid { grid-template-columns: repeat(6, minmax(0, 1fr)); } }
 
 .card {
   position: relative;
@@ -313,12 +313,14 @@ button { font-family: inherit; }
   flex-direction: column;
   align-items: center;
   gap: 8px;
+  min-width: 0;
   padding: 16px 8px 12px;
   background: var(--bg-2);
   border: 1px solid var(--line);
   border-radius: var(--radius);
   cursor: pointer;
   outline: none;
+  touch-action: pan-y;
   transition: transform 0.12s ease, border-color 0.12s ease, background 0.12s ease;
 }
 .card:hover { border-color: var(--line-2); background: var(--bg-3); }
@@ -338,20 +340,48 @@ button { font-family: inherit; }
   position: absolute;
   top: -7px;
   right: -7px;
-  width: 22px;
-  height: 22px;
+  z-index: 6;
+  width: 24px;
+  height: 24px;
   font-size: 15px;
   line-height: 1;
-  color: var(--dim);
-  background: var(--bg-3);
-  border: 1px solid var(--line);
+  color: #F0A0A0;
+  background: #3A2424;
+  border: 1px solid rgba(240, 160, 160, 0.5);
   border-radius: 50%;
   cursor: pointer;
   opacity: 0;
+  pointer-events: none;
   transition: opacity 0.12s ease;
 }
-.card:hover .card-del, .card:focus-within .card-del { opacity: 1; }
-@media (hover: none) { .card-del { opacity: 0.55; } }
+.grid.editing .card-del { opacity: 1; pointer-events: auto; }
+
+/* 长按编辑态：卡片轻微抖动 + 高亮，提示可拖动排序 */
+.grid.editing .card {
+  border-color: var(--gold);
+  touch-action: none;
+  animation: card-jitter 0.28s ease-in-out infinite alternate;
+}
+.grid.editing .card.dragging {
+  opacity: 0.55;
+  border-style: dashed;
+  transform: scale(1.04);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  z-index: 10;
+}
+.grid.editing .card.drop-target { border-color: #7EC8A0; transform: scale(0.96); }
+@keyframes card-jitter {
+  from { transform: rotate(-0.5deg); }
+  to   { transform: rotate(0.5deg); }
+}
+.edit-tip {
+  margin: 8px 2px 0;
+  font-size: 11.5px;
+  color: var(--gold-2);
+  text-align: center;
+  display: none;
+}
+.grid.editing ~ .edit-tip { display: block; }
 
 .empty { padding: 36px 10px 18px; text-align: center; }
 .em-t { font-size: 15px; color: #D8CCB6; }
