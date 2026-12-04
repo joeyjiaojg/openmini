@@ -294,6 +294,10 @@
     var need = !trusted && (level === 'high' || level === 'medium' ||
       (level === 'low' && !skipLowRisk()));
     if (!need) return Promise.resolve(true);
+    // 弹出扫描确认框前先收起进度遮罩：.progress(z-index:50) 会盖住 .sheet(z-index:40)，
+    // 且进度层拦截点击，导致用户看不到也点不到「确认安装」，安装假死在「正在解压…」。
+    var progEl = $('#progress');
+    if (progEl) progEl.hidden = true;
     return new Promise(function (resolve) {
       var zh = window.OM_LANG === 'zh';
       var sheet = $('#scanSheet');
